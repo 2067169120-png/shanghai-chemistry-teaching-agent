@@ -331,7 +331,7 @@ def compile_question_matcher(selection, catalog):
     """
     if not isinstance(selection, Mapping):
         return lambda row: False
-    chosen = {group: _chosen(selection.get(group)) for group in FILTER_GROUPS}
+    chosen = {group: _chosen(selection.get(group)) for group in (*FILTER_GROUPS, "teaching_use")}
     knowledge_mode = selection.get("knowledge_mode", "any")
     if any(value is None for value in chosen.values()) or knowledge_mode not in ("any", "all"):
         return lambda row: False
@@ -351,23 +351,17 @@ def matches_question(row, selection, catalog):
     return compile_question_matcher(selection, catalog)(row)
 
 
-def _matches_compiled(row, chosen, knowledge_mode, query, nodes):
+def word_projection(row, nodes):
+    """Project source-bound metadata once for both catalogue and unified search."""
     attributes = _bound_attributes(row)
+    uses = attributes.get("teaching_use_tags", [])
     values = {
         "source": {_text(row.get("source_id")) or UNKNOWN_ID},
         "knowledge": set(_knowledge(attributes)) or {UNKNOWN_ID},
         "grade": _grades(attributes) or {UNKNOWN_ID},
         "exam": {_exam(attributes)},
+        "teaching_use": {tag for tag in uses if isinstance(tag, str)} if isinstance(uses, list) else set(),
     }
-    if any(
-        chosen[group] and not chosen[group].intersection(value)
-        for group, value in values.items()
-    ):
-        return False
-    if knowledge_mode == "all" and not chosen["knowledge"].issubset(
-        values["knowledge"]
-    ):
-        return False
     mappings = _mappings(attributes, nodes)
     paths = [
         {
@@ -379,12 +373,23 @@ def _matches_compiled(row, chosen, knowledge_mode, query, nodes):
         }
         for node in mappings
     ] or [{group: UNKNOWN_ID for group in ("book", "chapter", "section")}]
-    if not any(
-        all(
-            not chosen[group] or path[group] in chosen[group]
-            for group in ("book", "chapter", "section")
-        )
-        for path in paths
-    ):
+    return values, paths, _search_text(row, attributes, mappings)
+
+
+def matches_word_projection(values, paths, chosen, knowledge_mode):
+    if any(chosen.get(group) and not available.intersection(chosen[group])
+           for group, available in values.items()):
         return False
-    return matches_query_text(row, query, _search_text(row, attributes, mappings))
+    if knowledge_mode == "all" and not values["knowledge"].issuperset(chosen.get("knowledge", ())):
+        return False
+    return any(
+        all(not chosen.get(group) or path[group] in chosen[group]
+            for group in ("book", "chapter", "section"))
+        for path in paths
+    )
+
+
+def _matches_compiled(row, chosen, knowledge_mode, query, nodes):
+    values, paths, text = word_projection(row, nodes)
+    return (matches_word_projection(values, paths, chosen, knowledge_mode)
+            and matches_query_text(row, query, text))

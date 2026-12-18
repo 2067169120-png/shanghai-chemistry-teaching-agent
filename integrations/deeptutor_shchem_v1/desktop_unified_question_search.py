@@ -12,132 +12,32 @@ import hashlib
 import hmac
 import json
 import re
-import unicodedata
 import uuid
 from collections import OrderedDict
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import asdict, is_dataclass
 from pathlib import Path, PurePosixPath
 from threading import RLock
 from time import perf_counter
 
+from .json_codec import (
+    canonical_digest as _digest,
+    canonical_json as _json,
+    strict_json_loads,
+)
 from .desktop_explorer_index import (
     PersonalCatalogSession,
     SearchCancelled,
     check_cancelled,
 )
-from .desktop_personal_visual_questions import matches_personal_visual_filters
-from .desktop_word_question_filters import (
-    FILTER_GROUPS,
-    _bound_attributes,
-    _chosen,
-    _directory,
-    chapter_filter_id,
-    compile_question_matcher,
-    section_filter_id,
+from .desktop_search_query import (
+    BODY_FIELDS, FORMAL_LANES, LABELS, LANES, UNITS,
+    PERSONAL_LANES as PERSONAL_LANES,
+    UnifiedQuestionSearchError, UnsupportedFilter, build_request, check_knowledge_support,
+    formal_variants, personal_curriculum, personal_selections, select_lanes,
 )
+from .desktop_search_streams import FormalStream, PersonalStream
 from .reader_cancellation import ReadCancelled, read_cancel_scope
-
-LANES = ("master", "wave1", "supplemental", "word_native", "visual_native")
-FORMAL_LANES = LANES[:3]
-PERSONAL_LANES = LANES[3:]
-COMMON_AXES = {"source", "knowledge", "knowledge_mode", "grade", "exam", "teaching_use"}
-FORMAL_AXES = {"K", "A", "C", "R", "RP", "D", "item_type", "answer_status",
-               "source_tier", "year", "region"}
-UNITS = {**dict.fromkeys(FORMAL_LANES, "theme"),
-         "word_native": "word_question_segment", "visual_native": "visual_printed_question"}
-_BODY_FIELDS = {"question_blocks", "context_blocks", "answer_blocks", "assets",
-                "search_provider", "search_projection", "question_text", "shared_text",
-                "answer_text", "question_html", "answer_html", "shared_html"}
-_LABELS = {"master": "正式主题主库", "wave1": "扩展主题库", "supplemental": "补充主题库",
-           "word_native": "Word原题", "visual_native": "图片印刷题"}
-
-
-class UnifiedQuestionSearchError(ValueError):
-    def __init__(self, message="检索条件或分页已失效，请重新检索。"):
-        self.message_zh = message
-        self.code = "unified_question_search_invalid"
-        super().__init__(message)
-
-
-class _UnsupportedFilter(Exception):
-    pass
-
-
-def _json(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True,
-                      separators=(",", ":"), allow_nan=False)
-
-
-def _digest(value):
-    return hashlib.sha256(_json(value).encode("utf-8")).hexdigest()
-
-
-def _normalize(text):
-    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
-
-
-def _selection(value, axes):
-    if value is None:
-        return {}
-    if not isinstance(value, Mapping) or set(value) - axes:
-        raise UnifiedQuestionSearchError("筛选字段无法识别。")
-    result = {}
-    for key, raw in value.items():
-        if key == "knowledge_mode":
-            if raw not in ("any", "all"):
-                raise UnifiedQuestionSearchError("知识点匹配方式无法识别。")
-            result[key] = raw
-            continue
-        chosen = _chosen(raw)
-        if chosen is None:
-            raise UnifiedQuestionSearchError("筛选值无法识别。")
-        if chosen:
-            result[key] = sorted(chosen)
-    return result
-
-
-def _lanes(value):
-    if value is None:
-        return LANES
-    if not isinstance(value, (list, tuple, set, frozenset)) or any(l not in LANES for l in value):
-        raise UnifiedQuestionSearchError("资料来源无法识别。")
-    return tuple(l for l in LANES if l in value)
-
-
-def _curriculum(value):
-    if value is None or value == {}:
-        return None
-    fields = {"volume_id", "chapter_id", "section", "mapping_status"}
-    if not isinstance(value, Mapping) or set(value) - fields or any(
-        not isinstance(v, str) or not v.strip() for v in value.values()
-    ):
-        raise UnifiedQuestionSearchError("教材筛选无法识别。")
-    result = dict(value)
-    if ("chapter_id" in result and "volume_id" not in result) or (
-        "section" in result and not {"volume_id", "chapter_id"}.issubset(result)
-    ):
-        raise UnifiedQuestionSearchError("教材章、节须同时指定所属册、章。")
-    return result
-
-
-def _card_projection(card):
-    return asdict(card) if is_dataclass(card) else {
-        k: getattr(card, k, None) for k in ("key", "scope", "source_identity_sha256",
-            "data_snapshot_id", "title_zh", "preview_zh", "atomic_total", "atomic_matched")
-    }
-
-
-def _formal_marker(result):
-    cards = list(result.cards)
-    snapshots = sorted({getattr(card, "data_snapshot_id", "") for card in cards})
-    return {"snapshot_kind": "source_snapshot" if snapshots and all(snapshots) else "result_projection",
-            "data_snapshot_ids": snapshots,
-            "projection_sha256": _digest({"total": result.total_themes,
-                "cards": [_card_projection(c) for c in cards],
-                "facets": getattr(result, "facets", {}),
-                "has_more": result.has_more, "next_cursor": getattr(result, "next_cursor", None)})}
 
 
 def _stat(path):
@@ -181,7 +81,7 @@ def _input_json(path, cancelled, stamps=None):
         return {}
     if path.is_symlink() or not path.is_file() or before[0] > 8 * 1024 * 1024:
         raise UnifiedQuestionSearchError("来源清单无法核对。")
-    value = json.loads(path.read_bytes())
+    value = strict_json_loads(path.read_bytes())
     check_cancelled(cancelled)
     if _stat(path) != before:
         raise SearchCancelled("核对期间来源清单发生变化，请重新检索。")
@@ -208,7 +108,7 @@ def _authority_hashes(files, lane, cancelled, progress, discovered=None):
     for i, path in enumerate(ordered):
         check_cancelled(cancelled)
         if progress and i % 8 == 0:
-            progress({"lane": lane, "message": f"正在核对{_LABELS[lane]}来源及标签 {i + 1}/{len(ordered)}"})
+            progress({"lane": lane, "message": f"正在核对{LABELS[lane]}来源及标签 {i + 1}/{len(ordered)}"})
         hashes.append([str(path), _file_sha(path, cancelled)])
     after = tuple((str(path), _stat(path)) for path in ordered)
     if after != before:
@@ -433,111 +333,6 @@ def _personal_state_projection(snapshot, lane):
                                            if lane == "word_native" else {})}
 
 
-class _FormalStream:
-    PAGE_SIZE = 50
-
-    def __init__(self, owner, lane, variants, curriculum, cancelled):
-        self.owner, self.lane = owner, lane
-        self.variants, self.curriculum = variants, curriculum
-        self.rows, self.seen = [], set()
-        self.markers = []
-        self.facets = {}
-        self.warnings = []
-        self.cursor, self.has_more = None, False
-        self._visited_cursors = set()
-        first = self._read(variants[0], None, cancelled)
-        self.markers.append(_formal_marker(first))
-        self.facets = getattr(first, "facets", {})
-        pending = getattr(first, "pending_atomic_parts", 0)
-        if pending:
-            self.warnings.append(f"另有{pending}个小问待补主题归属，未计入完整主题。")
-        self._append(first.cards)
-        self.total = first.total_themes
-        self.has_more, self.cursor = first.has_more, getattr(first, "next_cursor", None)
-        if len(variants) > 1:
-            # Intersections operate on complete theme identities, including tail
-            # pages. ThemeCard metadata is the only material read here.
-            self._complete(cancelled)
-            surviving = set(self.seen)
-            for variant in variants[1:]:
-                result = self._read(variant, None, cancelled)
-                self.markers.append(_formal_marker(result))
-                keys = {c.key for c in result.cards}
-                visited = set()
-                while result.has_more:
-                    check_cancelled(cancelled)
-                    cursor = getattr(result, "next_cursor", None)
-                    if not cursor or cursor in visited:
-                        raise UnifiedQuestionSearchError("来源分页没有继续前进。")
-                    visited.add(cursor)
-                    result = self._read(variant, cursor, cancelled)
-                    keys.update(c.key for c in result.cards)
-                surviving.intersection_update(keys)
-            self.rows = [c for c in self.rows if c.key in surviving]
-            self.seen = surviving
-            self.total = len(self.rows)
-        self.snapshot = {"snapshot_kind": self.markers[0]["snapshot_kind"],
-                         "variants": self.markers}
-
-    def _read(self, variant, cursor, cancelled):
-        check_cancelled(cancelled)
-        with read_cancel_scope(cancelled, check_boundaries=False):
-            result = self.owner.facade.search_themes(scope=self.lane, query=variant[0],
-                limit=self.PAGE_SIZE, filters=variant[1], curriculum=self.curriculum, cursor=cursor)
-        check_cancelled(cancelled)
-        return result
-
-    def _append(self, cards):
-        for card in cards:
-            if getattr(card, "scope", self.lane) != self.lane:
-                raise UnifiedQuestionSearchError("来源返回的主题身份不一致。")
-            if card.key not in self.seen:
-                self.rows.append(card)
-                self.seen.add(card.key)
-
-    def _next(self, cancelled):
-        previous = self.cursor
-        if not previous or previous in self._visited_cursors:
-            raise UnifiedQuestionSearchError("来源分页没有继续前进。")
-        self._visited_cursors.add(previous)
-        result = self._read(self.variants[0], previous, cancelled)
-        expected = self.markers[0]["data_snapshot_ids"]
-        observed = _formal_marker(result)["data_snapshot_ids"]
-        if expected and observed and observed != expected:
-            raise UnifiedQuestionSearchError("来源分页版本已改变，请重新检索。")
-        self._append(result.cards)
-        self.has_more, self.cursor = result.has_more, getattr(result, "next_cursor", None)
-        if self.has_more and (not self.cursor or self.cursor == previous):
-            raise UnifiedQuestionSearchError("来源分页没有继续前进。")
-        if not self.has_more:
-            self.total = len(self.rows)
-
-    def _complete(self, cancelled):
-        while self.has_more:
-            self._next(cancelled)
-
-    def row(self, position, cancelled):
-        while position >= len(self.rows) and self.has_more:
-            self._next(cancelled)
-        return self.rows[position] if position < len(self.rows) else None
-
-    def validate(self, cancelled):
-        for variant, marker in zip(self.variants, self.markers):
-            if _formal_marker(self._read(variant, None, cancelled)) != marker:
-                raise UnifiedQuestionSearchError()
-
-
-class _PersonalStream:
-    def __init__(self, rows, facets, warnings, snapshot, incomplete=False):
-        self.rows, self.facets, self.warnings, self.snapshot = rows, facets, warnings, snapshot
-        self.total = len(rows)
-        self.incomplete = incomplete
-
-    def row(self, position, cancelled):
-        check_cancelled(cancelled)
-        return self.rows[position] if position < len(self.rows) else None
-
-
 class UnifiedQuestionSearch:
     """One facade's disposable sessions; no independent question authority."""
     MAX_SEARCHES = 4
@@ -586,7 +381,7 @@ class UnifiedQuestionSearch:
                 else:
                     self._state_checks[lane] = state_check
             if progress:
-                progress({"lane": lane, "message": f"{_LABELS[lane]}来源版本已核对",
+                progress({"lane": lane, "message": f"{LABELS[lane]}来源版本已核对",
                           "source_verify_ms": round((perf_counter() - started) * 1000, 2)})
             check_cancelled(cancelled)
             result[lane] = value
@@ -600,7 +395,7 @@ class UnifiedQuestionSearch:
         compared through bounded, lock-free metadata (maximum 8 MiB), because
         unrelated basket/task writes do not alter source authority.
         """
-        if not isinstance(version_vector, Mapping) or any(l not in LANES for l in version_vector):
+        if not isinstance(version_vector, Mapping) or any(lane not in LANES for lane in version_vector):
             return False
         # Search holds _lock during worker I/O. A GUI late-result gate must
         # never wait for that lock or trigger a metadata/SHA loader.
@@ -638,7 +433,7 @@ class UnifiedQuestionSearch:
                        for lane, value in version_vector.items())
 
     def invalidate(self, lanes=None):
-        selected = _lanes(lanes)
+        selected = select_lanes(lanes)
         # Increment first: a worker already holding a session will fail its
         # final version gate, and cannot publish or authorize an old cursor.
         with self._control_lock:
@@ -671,55 +466,6 @@ class UnifiedQuestionSearch:
         except (ValueError, TypeError, UnicodeError, json.JSONDecodeError):
             raise UnifiedQuestionSearchError() from None
 
-    def _request(self, lanes, query, filters, lane_filters, curriculum, limit):
-        if not isinstance(query, str) or type(limit) is not int or not 1 <= limit <= 100:
-            raise UnifiedQuestionSearchError("检索文字或每页条数无法识别。")
-        selected = _lanes(lanes)
-        common = _selection(filters, COMMON_AXES)
-        if common.get("source"):
-            if any(l not in LANES for l in common["source"]):
-                raise UnifiedQuestionSearchError("统一来源筛选无法识别。")
-            selected = tuple(l for l in selected if l in common["source"])
-        if lane_filters is None:
-            lane_filters = {}
-        if not isinstance(lane_filters, Mapping) or set(lane_filters) - set(LANES):
-            raise UnifiedQuestionSearchError("来源专属筛选无法识别。")
-        local = {l: _selection(v, FORMAL_AXES | {"knowledge", "knowledge_mode"}
-                 if l in FORMAL_LANES else set(FILTER_GROUPS) | {"knowledge_mode", "teaching_use"})
-                 for l, v in lane_filters.items()}
-        return {"lanes": selected, "query": _normalize(query), "filters": common,
-                "lane_filters": local, "curriculum": _curriculum(curriculum), "limit": limit}
-
-    def _formal_variants(self, common, local, terms):
-        self._check_knowledge_support("master", (common, local))
-        if any(common.get(axis) for axis in ("grade", "exam", "teaching_use")):
-            raise _UnsupportedFilter("本来源尚无当前年级、原考试类型或教学用途筛选。")
-        native = {k: v for k, v in local.items() if k in FORMAL_AXES and k != "K"}
-        groups = []
-        for selection, field in ((common, "knowledge"), (local, "K"), (local, "knowledge")):
-            values = selection.get(field, [])
-            if values:
-                mode = selection.get("knowledge_mode", "any")
-                groups.extend([[v] for v in values] if mode == "all" else [values])
-        variants = []
-        for term in terms or [""]:
-            for group in groups or [None]:
-                values = {**native, **({"K": group} if group else {})}
-                variant = (term, values)
-                if variant not in variants:
-                    variants.append(variant)
-        return variants
-
-    @staticmethod
-    def _check_knowledge_support(lane, selections):
-        if lane == "visual_native":
-            return
-        for selection in selections:
-            for field in ("knowledge", "K"):
-                if any(value != "unknown" and not re.fullmatch(r"K(?:0[1-9]|1[0-9])", value)
-                       for value in selection.get(field, [])):
-                    raise _UnsupportedFilter("本来源尚无该自定义知识标签的等价筛选。")
-
     def _personal_session(self, lane, basis, progress, cancelled):
         old = self._personal.get(lane)
         if old and old["basis"] != basis:
@@ -728,7 +474,7 @@ class UnifiedQuestionSearch:
         if old is None:
             session = PersonalCatalogSession(lane)
             if progress:
-                progress({"message": f"正在读取{_LABELS[lane]}轻量目录", "lane": lane})
+                progress({"message": f"正在读取{LABELS[lane]}轻量目录", "lane": lane})
             def loader():
                 check_cancelled(cancelled)
                 with read_cancel_scope(cancelled, check_boundaries=False):
@@ -748,7 +494,7 @@ class UnifiedQuestionSearch:
                 catalog = session.catalog
                 projection = {"revision": catalog.get("revision"), "sources": catalog.get("sources", []),
                     "attribute_catalog": catalog.get("attribute_catalog"),
-                    "items": [{k: v for k, v in row.items() if k not in _BODY_FIELDS and k != "images"}
+                    "items": [{k: v for k, v in row.items() if k not in BODY_FIELDS and k != "images"}
                               for row in catalog["items"]]}
                 old = {"basis": basis, "session": session, "index": index,
                        "snapshot": {"snapshot_kind": "source_bound_catalog_projection",
@@ -760,71 +506,25 @@ class UnifiedQuestionSearch:
                 raise
         return old
 
-    def _personal_curriculum(self, selector, catalog):
-        if not selector:
-            return {}
-        if selector.get("mapping_status"):
-            raise _UnsupportedFilter("个人原题的教材状态与正式库状态尚无等价筛选。")
-        nodes = _directory(catalog.get("attribute_catalog"))
-        if not nodes:
-            raise _UnsupportedFilter("本来源的教材目录无法核对。")
-        volume, chapter, section = (selector.get(k) for k in ("volume_id", "chapter_id", "section"))
-        result = {"book": [volume]} if volume else {}
-        if chapter:
-            result["chapter"] = [chapter_filter_id(volume, chapter)]
-        if section:
-            candidates = [n for n in nodes.values() if section in (
-                n["node_key"], n.get("section_key"), n.get("section_number"))]
-            matching = [n for n in candidates if n["volume_id"] == volume and n["chapter_id"] == chapter]
-            if candidates and not matching:
-                raise UnifiedQuestionSearchError("教材节与指定册、章不一致。")
-            result["section"] = [section_filter_id(volume, chapter, n["node_key"]) for n in matching]
-            if not matching:
-                result["section"] = [section_filter_id(volume, chapter, section)]
-        return result
-
     def _personal_stream(self, lane, common, local, selector, terms, basis, progress, cancelled):
-        self._check_knowledge_support(lane, (common, local))
+        check_knowledge_support(lane, (common, local))
         if selector and selector.get("mapping_status"):
-            raise _UnsupportedFilter("个人原题的教材状态与正式库状态尚无等价筛选。")
+            raise UnsupportedFilter("个人原题的教材状态与正式库状态尚无等价筛选。")
         prepared = self._personal_session(lane, basis, progress, cancelled)
         index, catalog = prepared["index"], prepared["session"].catalog
-        curriculum = self._personal_curriculum(selector, catalog)
-        shared = {k: v for k, v in common.items() if k != "source"}
-        selections = [s for s in (shared, local, curriculum) if s]
-        matchers = [compile_question_matcher(s, catalog.get("attribute_catalog")) for s in selections]
-        term_matchers = [compile_question_matcher({"query": t}, catalog.get("attribute_catalog")) for t in terms]
-        rows = []
-        for i, (row, _, _, text, excerpt) in enumerate(index._rows):
-            if i % 64 == 0:
-                check_cancelled(cancelled)
-            if row.get("batch_id") in basis.get("source_snapshot", {}).get("invalid_batches", []):
-                continue
-            if lane == "word_native":
-                keep = all(m(row) for m in matchers)
-                if keep:
-                    uses = set(_bound_attributes(row).get("teaching_use_tags", []))
-                    keep = all(not s.get("teaching_use") or uses.intersection(s["teaching_use"]) for s in selections)
-                if keep:
-                    for matcher in term_matchers:
-                        if not matcher(row):
-                            keep = False
-                            break
-                        check_cancelled(cancelled)
-            else:
-                keep = all(matches_personal_visual_filters(row, s) for s in selections)
-                keep = keep and all(term in _normalize(text) for term in terms)
-            if keep:
-                rows.append((row, excerpt))
-        check_cancelled(cancelled)
+        curriculum = personal_curriculum(selector, catalog)
+        selections = personal_selections(common, local, curriculum)
         authority = basis.get("source_snapshot", {})
+        rows = [] if selections is None else index.matching_rows(
+            selections, terms, authority.get("invalid_batches", ()), cancelled,
+        )
         expected = set(authority.get("expected_word_source_shas", []))
         observed = {source.get("source_sha256", source.get("source_id")) for source in catalog.get("sources", [])}
         incomplete = (authority.get("kind") == "source_metadata_unavailable"
             or bool(authority.get("invalid_batches"))
             or bool(catalog.get("unavailable_batches"))
             or (lane == "word_native" and not expected.issubset(observed)))
-        return _PersonalStream(rows, index._facets, list(catalog.get("warnings", [])), prepared["snapshot"], incomplete)
+        return PersonalStream(rows, index.facets, list(catalog.get("warnings", [])), prepared["snapshot"], incomplete)
 
     def _entry(self, lane, raw, request):
         if lane in FORMAL_LANES:
@@ -839,7 +539,7 @@ class UnifiedQuestionSearch:
         else:
             row, excerpt = raw
             key = row["key"]
-            payload = deepcopy({k: v for k, v in row.items() if k not in _BODY_FIELDS})
+            payload = deepcopy({k: v for k, v in row.items() if k not in BODY_FIELDS})
             locator = {k: row[k] for k in ("key", "revision", "batch_id", "source_id", "archive_source_id",
                 "source_sha256", "source_revision", "candidate_sha256", "theme_key") if k in row}
             title, subtitle = row.get("title", "未命名题目"), row.get("source_name", "来源待核对")
@@ -854,9 +554,130 @@ class UnifiedQuestionSearch:
                     "match_unit": "complete_theme" if lane in FORMAL_LANES else UNITS[lane],
                     "answer_searched": False}}
 
+    def _resume(self, decoded, fingerprint, basis, cancelled):
+        with self._control_lock:
+            state = self._searches.get(decoded.get("search"))
+            if not state or decoded.get("request") != fingerprint or state["basis"] != basis:
+                raise UnifiedQuestionSearchError()
+            self._searches.move_to_end(state["token"])
+        positions, turn = decoded["positions"], decoded["turn"]
+        for lane, stream in state["streams"].items():
+            if lane in FORMAL_LANES:
+                stream.validate(cancelled)
+        return state, positions, turn
+
+    def _start(self, request, basis, progress, cancelled):
+        selected = request["lanes"]
+        state = {"token": uuid.uuid4().hex, "request": request, "lanes": selected,
+                 "basis": basis, "streams": {}, "status": {}, "warnings": []}
+        for lane in selected:
+            check_cancelled(cancelled)
+            if basis[lane]["source_snapshot"].get("kind") == "source_metadata_unavailable":
+                # An unavailable authority is not a permission to use
+                # an old bound-postings provider or a cached card.
+                self._personal.pop(lane, None)
+                state["status"][lane] = {"status": "unavailable", "total": None,
+                    "unit_kind": UNITS[lane], "message": f"{LABELS[lane]}来源版本暂时无法核对，请重新读取来源。"}
+                continue
+            try:
+                common = request["filters"]
+                local = request["lane_filters"].get(lane, {})
+                terms = request["query"].split()
+                curriculum = request["curriculum"]
+                if lane in FORMAL_LANES:
+                    variants = formal_variants(common, local, terms)
+                    stream = FormalStream(self.facade.search_themes, lane, variants, curriculum, cancelled)
+                else:
+                    stream = self._personal_stream(
+                        lane, common, local, curriculum, terms, basis[lane], progress, cancelled,
+                    )
+                state["streams"][lane] = stream
+                source_incomplete = getattr(stream, "incomplete", False)
+                state["status"][lane] = {"status": "unavailable" if source_incomplete else "ok",
+                                        "total": None if source_incomplete else stream.total,
+                                        "available_total": stream.total,
+                                        "unit_kind": UNITS[lane], "snapshot": stream.snapshot}
+                state["warnings"].extend(stream.warnings)
+            except UnsupportedFilter as error:
+                state["status"][lane] = {"status": "unsupported_filter", "total": None,
+                    "unit_kind": UNITS[lane], "message": str(error)}
+            except (SearchCancelled, ReadCancelled, UnifiedQuestionSearchError):
+                raise
+            except (OSError, ValueError, RuntimeError, KeyError, TypeError):
+                self._personal.pop(lane, None)
+                state["status"][lane] = {"status": "unavailable", "total": None,
+                    "unit_kind": UNITS[lane], "message": f"{LABELS[lane]}暂时无法核对，请重新读取来源。"}
+        return state, {lane: 0 for lane in selected}, 0
+
+    def _read_page(self, state, positions, turn, cancelled):
+        request = state["request"]
+        selected, limit = state["lanes"], request["limit"]
+        entries = []
+        misses = 0
+        while selected and len(entries) < limit and misses < len(selected):
+            check_cancelled(cancelled)
+            lane = selected[turn]
+            turn = (turn + 1) % len(selected)
+            stream = state["streams"].get(lane)
+            row = stream.row(positions[lane], cancelled) if stream else None
+            if row is None:
+                misses += 1
+                continue
+            misses = 0
+            positions[lane] += 1
+            entries.append(self._entry(lane, row, request))
+        return entries, turn
+
+    def _result(self, state, entries, positions, turn, fingerprint):
+        selected, basis = state["lanes"], state["basis"]
+        status = state["status"]
+        for lane, stream in state["streams"].items():
+            status[lane]["available_total"] = stream.total
+            if status[lane]["status"] == "ok":
+                status[lane]["total"] = stream.total
+        known = dict.fromkeys(UNITS.values(), 0)
+        counts = known.copy()
+        for lane, source in status.items():
+            kind = UNITS[lane]
+            if source["total"] is None:
+                counts[kind] = None
+            known[kind] += source.get("available_total", source["total"]) or 0
+        for kind in counts:
+            if counts[kind] is not None:
+                counts[kind] = known[kind]
+        total_available = sum(known.values())
+        incomplete = any(s["status"] != "ok" for s in status.values())
+        has_more = any(positions[lane] < stream.total for lane, stream in state["streams"].items())
+        next_cursor = self._encode({"search": state["token"], "request": fingerprint,
+            "positions": positions, "turn": turn}) if has_more else None
+        facets = self._facets(state)
+        vector = {lane: {**basis[lane], "snapshot": status[lane].get("snapshot"),
+                        "status": status[lane]["status"]} for lane in selected}
+        return {"entries": entries, "total": None if incomplete else total_available,
+                "total_available": total_available, "counts_by_unit": counts,
+                "known_counts_by_unit": known, "source_status": deepcopy(status),
+                "partial": any(s["status"] == "unavailable" for s in status.values()),
+                "incomplete": incomplete, "has_more": has_more, "next_cursor": next_cursor,
+                "facets": facets, "warnings": list(dict.fromkeys(state["warnings"])),
+                "version_vector": deepcopy(vector), "count_unit": "原来源检索单位（完整主题 / Word题段 / 图片印刷题）"}
+
+    def _publish(self, state, cancelled):
+        basis = state["basis"]
+        # Invalidation can run while worker I/O owns _lock. Publish the
+        # session only under its independent generation lock, after a
+        # final cheap gate; a late cancelled worker cannot restore it.
+        with self._control_lock:
+            check_cancelled(cancelled)
+            if not self.is_current(basis):
+                raise SearchCancelled("目录缓存代次已改变，请重新检索。")
+            self._searches[state["token"]] = state
+            self._searches.move_to_end(state["token"])
+            while len(self._searches) > self.MAX_SEARCHES:
+                self._searches.popitem(last=False)
+
     def search(self, *, lanes=None, query="", filters=None, lane_filters=None,
                curriculum=None, cursor=None, limit=8, progress=None, cancelled=None):
-        request = self._request(lanes, query, filters, lane_filters, curriculum, limit)
+        request = build_request(lanes, query, filters, lane_filters, curriculum, limit)
         fingerprint = _digest(request)
         decoded = self._decode(cursor) if cursor is not None else None
         cancelled = cancelled or (lambda: False)
@@ -867,109 +688,16 @@ class UnifiedQuestionSearch:
             check_cancelled(cancelled)
             selected = request["lanes"]
             basis = self._basis(selected, cancelled=cancelled, progress=progress, curriculum=request["curriculum"])
-            if decoded is not None:
-                with self._control_lock:
-                    state = self._searches.get(decoded.get("search"))
-                    if not state or decoded.get("request") != fingerprint or state["basis"] != basis:
-                        raise UnifiedQuestionSearchError()
-                    self._searches.move_to_end(state["token"])
-                positions, turn = decoded["positions"], decoded["turn"]
-                for lane, stream in state["streams"].items():
-                    if lane in FORMAL_LANES:
-                        stream.validate(cancelled)
+            if decoded is None:
+                state, positions, turn = self._start(request, basis, progress, cancelled)
             else:
-                state = {"token": uuid.uuid4().hex, "request": request, "lanes": selected,
-                         "basis": basis, "streams": {}, "status": {}, "warnings": []}
-                for lane in selected:
-                    check_cancelled(cancelled)
-                    if basis[lane]["source_snapshot"].get("kind") == "source_metadata_unavailable":
-                        # An unavailable authority is not a permission to use
-                        # an old bound-postings provider or a cached card.
-                        self._personal.pop(lane, None)
-                        state["status"][lane] = {"status": "unavailable", "total": None,
-                            "unit_kind": UNITS[lane], "message": f"{_LABELS[lane]}来源版本暂时无法核对，请重新读取来源。"}
-                        continue
-                    try:
-                        if lane in FORMAL_LANES:
-                            variants = self._formal_variants(request["filters"], request["lane_filters"].get(lane, {}), request["query"].split())
-                            stream = _FormalStream(self, lane, variants, request["curriculum"], cancelled)
-                        else:
-                            stream = self._personal_stream(lane, request["filters"], request["lane_filters"].get(lane, {}), request["curriculum"], request["query"].split(), basis[lane], progress, cancelled)
-                        state["streams"][lane] = stream
-                        source_incomplete = getattr(stream, "incomplete", False)
-                        state["status"][lane] = {"status": "unavailable" if source_incomplete else "ok",
-                                                "total": None if source_incomplete else stream.total,
-                                                "available_total": stream.total,
-                                                "unit_kind": UNITS[lane], "snapshot": stream.snapshot}
-                        state["warnings"].extend(stream.warnings)
-                    except _UnsupportedFilter as error:
-                        state["status"][lane] = {"status": "unsupported_filter", "total": None,
-                            "unit_kind": UNITS[lane], "message": str(error)}
-                    except (SearchCancelled, ReadCancelled, UnifiedQuestionSearchError):
-                        raise
-                    except (OSError, ValueError, RuntimeError, KeyError, TypeError):
-                        self._personal.pop(lane, None)
-                        state["status"][lane] = {"status": "unavailable", "total": None,
-                            "unit_kind": UNITS[lane], "message": f"{_LABELS[lane]}暂时无法核对，请重新读取来源。"}
-                positions, turn = {lane: 0 for lane in selected}, 0
-            entries = []
-            misses = 0
-            while selected and len(entries) < limit and misses < len(selected):
-                check_cancelled(cancelled)
-                lane = selected[turn]
-                turn = (turn + 1) % len(selected)
-                stream = state["streams"].get(lane)
-                row = stream.row(positions[lane], cancelled) if stream else None
-                if row is None:
-                    misses += 1
-                    continue
-                misses = 0
-                positions[lane] += 1
-                entries.append(self._entry(lane, row, request))
+                state, positions, turn = self._resume(decoded, fingerprint, basis, cancelled)
+            entries, turn = self._read_page(state, positions, turn, cancelled)
             check_cancelled(cancelled)
             if self._basis(selected, cancelled=cancelled, curriculum=request["curriculum"]) != basis:
                 raise SearchCancelled("目录缓存代次已改变，请重新检索。")
-            status = state["status"]
-            for lane, stream in state["streams"].items():
-                status[lane]["available_total"] = stream.total
-                if status[lane]["status"] == "ok":
-                    status[lane]["total"] = stream.total
-            known = dict.fromkeys(set(UNITS.values()), 0)
-            counts = known.copy()
-            for lane, source in status.items():
-                kind = UNITS[lane]
-                if source["total"] is None:
-                    counts[kind] = None
-                known[kind] += source.get("available_total", source["total"]) or 0
-            for kind in counts:
-                if counts[kind] is not None:
-                    counts[kind] = known[kind]
-            total_available = sum(known.values())
-            incomplete = any(s["status"] != "ok" for s in status.values())
-            has_more = any(positions[lane] < stream.total for lane, stream in state["streams"].items())
-            next_cursor = self._encode({"search": state["token"], "request": fingerprint,
-                "positions": positions, "turn": turn}) if has_more else None
-            facets = self._facets(state)
-            vector = {lane: {**basis[lane], "snapshot": status[lane].get("snapshot"),
-                            "status": status[lane]["status"]} for lane in selected}
-            result = {"entries": entries, "total": None if incomplete else total_available,
-                    "total_available": total_available, "counts_by_unit": counts,
-                    "known_counts_by_unit": known, "source_status": deepcopy(status),
-                    "partial": any(s["status"] == "unavailable" for s in status.values()),
-                    "incomplete": incomplete, "has_more": has_more, "next_cursor": next_cursor,
-                    "facets": facets, "warnings": list(dict.fromkeys(state["warnings"])),
-                    "version_vector": vector, "count_unit": "原来源检索单位（完整主题 / Word题段 / 图片印刷题）"}
-            # Invalidation can run while worker I/O owns _lock. Publish the
-            # session only under its independent generation lock, after a
-            # final cheap gate; a late cancelled worker cannot restore it.
-            with self._control_lock:
-                check_cancelled(cancelled)
-                if not self.is_current(basis):
-                    raise SearchCancelled("目录缓存代次已改变，请重新检索。")
-                self._searches[state["token"]] = state
-                self._searches.move_to_end(state["token"])
-                while len(self._searches) > self.MAX_SEARCHES:
-                    self._searches.popitem(last=False)
+            result = self._result(state, entries, positions, turn, fingerprint)
+            self._publish(state, cancelled)
             return result
         except (SearchCancelled, ReadCancelled):
             # A cancelled build never survives as an apparently complete query.
@@ -998,7 +726,7 @@ class UnifiedQuestionSearch:
         for group in groups.values():
             group["values"] = list(group["values"].values())
         groups["source"] = {"label_zh": "资料来源", "values": [
-            {"value": lane, "label_zh": _LABELS[lane], "unit_kind": UNITS[lane],
+            {"value": lane, "label_zh": LABELS[lane], "unit_kind": UNITS[lane],
              "status": status["status"], "total": status["total"], "atomic_count": None}
             for lane, status in state["status"].items()]}
         return groups

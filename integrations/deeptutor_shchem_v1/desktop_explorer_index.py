@@ -11,14 +11,14 @@ from collections.abc import Mapping
 from copy import deepcopy
 from threading import RLock
 from time import perf_counter
+import unicodedata
+
+from .reader_cancellation import read_cancel_scope
 
 from .desktop_question_explorer import PERSONAL_LANES, personal_options
 from .desktop_personal_visual_questions import matches_personal_visual_filters
 from .desktop_word_question_filters import (
-    FILTER_GROUPS, UNKNOWN_ID, _bound_attributes, _chosen, _directory,
-    _exam, _grades, _knowledge, _mappings, _search_text, _text,
-    chapter_filter_id, section_filter_id,
-    matches_query_text,
+    _chosen, _directory, matches_query_text, matches_word_projection, word_projection,
 )
 
 
@@ -52,19 +52,7 @@ class PersonalSearchIndex:
                 continue
             seen.add(key)
             if lane == "word_native":
-                attributes = _bound_attributes(row)
-                mappings = _mappings(attributes, nodes)
-                values = {
-                    "source": {_text(row.get("source_id")) or UNKNOWN_ID},
-                    "knowledge": set(_knowledge(attributes)) or {UNKNOWN_ID},
-                    "grade": _grades(attributes) or {UNKNOWN_ID},
-                    "exam": {_exam(attributes)},
-                }
-                paths = [{"book": n["volume_id"],
-                          "chapter": chapter_filter_id(n["volume_id"], n["chapter_id"]),
-                          "section": section_filter_id(n["volume_id"], n["chapter_id"], n["node_key"])}
-                         for n in mappings] or [{g: UNKNOWN_ID for g in ("book", "chapter", "section")}]
-                text = _search_text(row, attributes, mappings)
+                values, paths, text = word_projection(row, nodes)
                 excerpt = row.get("excerpt", "") if row.get("lightweight") else "\n".join(str(b.get("text", "")) for b in
                                     row.get("context_blocks", []) + row.get("question_blocks", []))[:480]
             else:
@@ -79,6 +67,42 @@ class PersonalSearchIndex:
         self._facets = personal_options(catalog, lane)
         check_cancelled(cancelled)
         self.build_ms = (perf_counter() - start) * 1000
+
+    @property
+    def facets(self):
+        return self._facets
+
+    def _matching_indices(self, selections, terms, excluded, cancelled, *, unified=False):
+        # The postings scan can perform database I/O. Forward cancellation all
+        # the way down, including when no progress callback was requested.
+        with read_cancel_scope(cancelled, check_boundaries=False):
+            for i, (row, values, paths, text, _) in enumerate(self._rows):
+                if i % 64 == 0:
+                    check_cancelled(cancelled)
+                if row.get("batch_id") in excluded:
+                    continue
+                if self.lane == "word_native":
+                    if not all(matches_word_projection(values, paths, s, s.get("knowledge_mode", "any"))
+                               for s in selections):
+                        continue
+                    if not all(matches_query_text(row, term, text) for term in terms):
+                        continue
+                else:
+                    if not all(matches_personal_visual_filters(row, s) for s in selections):
+                        continue
+                    if unified and terms:
+                        text = " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+                    if not all(term in text for term in terms):
+                        continue
+                yield i
+        check_cancelled(cancelled)
+
+    def matching_rows(self, selections, terms, excluded_batches, cancelled):
+        """Return only row references and excerpts from this indexed snapshot."""
+        positions = self._matching_indices(
+            selections, terms, frozenset(excluded_batches), cancelled, unified=True,
+        )
+        return [(self._rows[i][0], self._rows[i][4]) for i in positions]
 
     def search(self, selection, query, page=0, page_size=8, *, cancelled=lambda: False):
         if not isinstance(selection, Mapping) or not isinstance(query, str):
@@ -101,23 +125,12 @@ class PersonalSearchIndex:
                 self._matches.move_to_end(token)
         if found is None:
             result = []
-            chosen = {g: normalized.get(g, set()) for g in FILTER_GROUPS}
             if valid:
-                for i, (row, values, paths, text, _) in enumerate(self._rows):
-                    if i % 64 == 0:
-                        check_cancelled(cancelled)
-                    if self.lane == "word_native":
-                        if any(chosen[g] and not chosen[g].intersection(v) for g, v in values.items()):
-                            continue
-                        if mode == "all" and not chosen["knowledge"].issubset(values["knowledge"]):
-                            continue
-                        if not any(all(not chosen[g] or p[g] in chosen[g] for g in ("book", "chapter", "section")) for p in paths):
-                            continue
-                    elif not matches_personal_visual_filters(row, selection):
-                        continue
-                    if token[1] and (not matches_query_text(row, token[1], text) if self.lane == "word_native" else token[1] not in text):
-                        continue
-                    result.append(i)
+                result = list(self._matching_indices(
+                    [selection] if self.lane != "word_native" else
+                    [{**normalized, "knowledge_mode": mode}],
+                    [token[1]] if token[1] else [], (), cancelled,
+                ))
             check_cancelled(cancelled)
             found = tuple(result)
             with self._lock:

@@ -86,6 +86,7 @@
 !/runtime/deeptutor_shchem/close_desktop_workbench.pyw
 !/runtime/deeptutor_shchem/desktop_build.ps1
 !/runtime/deeptutor_shchem/desktop_requirements.txt
+!/runtime/deeptutor_shchem/benchmark_local_workbench.py
 !/runtime/deeptutor_shchem/verify_desktop_package.ps1
 # Legacy web launchers depend on private runtime configuration and stay local.
 !/启动沪上化学智研台桌面版.vbs

@@ -15,12 +15,17 @@ import os
 import re
 import sqlite3
 import threading
+from collections import OrderedDict
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from types import FunctionType
 from uuid import uuid4
 
+from .json_codec import (
+    canonical_digest as _digest,
+    strict_json_loads,
+)
 from . import desktop_word_question_index as boundaries
 from .reader_cancellation import check_read_cancelled
 from .word_native_text import NATIVE_WORD_TEXT_REVISION
@@ -29,6 +34,7 @@ from .word_static_eq import REVISION as STATIC_EQ_REVISION
 CATALOG_INDEX_REVISION = "native-word-lightweight-catalog-index-v1"
 OBSERVATION_REVISION = "native-word-question-observation-v1"
 MAX_RECORD_BYTES = 16 * 1024 * 1024
+SEARCH_BATCH_SIZE = 256
 _GROUPS = ("question_blocks", "answer_blocks", "context_blocks")
 _UNSET = object()
 _LIGHT_FIELDS = frozenset({"excerpt", "source_asset_count", "source_has_unpreviewable_assets", "search_projection"})
@@ -78,14 +84,23 @@ def _positions(raw):
 
 
 def projection_matches(projection, query):
-    if not query:
+    return _matches_tokens(projection, _query_tokens(query))
+
+
+def _query_tokens(query):
+    return tuple(_char_token(character) for character in query.casefold())
+
+
+def _matches_tokens(projection, tokens):
+    if not tokens:
         return True
-    if projection.get("revision") != "word-search-character-postings-v1":
+    if not isinstance(projection, dict) or projection.get("revision") != "word-search-character-postings-v1":
         return False
     positions = projection["positions"]
+    if not isinstance(positions, dict) or any(token not in positions for token in tokens):
+        return False
     decoded, candidates = {}, None
-    for offset, character in enumerate(query.casefold()):
-        token = _char_token(character)
+    for offset, token in enumerate(tokens):
         if token not in decoded:
             decoded[token] = _positions(positions.get(token, ""))
         found = {position - offset for position in decoded[token] if position >= offset}
@@ -93,11 +108,6 @@ def projection_matches(projection, query):
         if not candidates:
             return False
     return bool(candidates)
-
-
-def _digest(value):
-    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                                    separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def _rule_fingerprint():
@@ -278,7 +288,7 @@ class WordCatalogIndex:
         revision, payload = row
         if not isinstance(payload, str) or len(payload.encode()) > MAX_RECORD_BYTES:
             return None
-        record = json.loads(payload)
+        record = strict_json_loads(payload)
         return record if isinstance(record, dict) and revision == _digest(record) else None
 
     def load(self, source_bytes, source_name, preview):
@@ -416,25 +426,53 @@ class WordCatalogIndex:
         except (OSError, sqlite3.DatabaseError, ValueError, TypeError, KeyError):
             return None
 
-    def search_many(self, bindings, query, *, memory=None):
-        found = set()
-        memory = memory or {}
-        if self.path.exists():
+    def _search_batch(self, connection, batch, tokens):
+        """Read bounded rows from one snapshot. A damaged posting is a local miss."""
+        placeholders = ",".join("?" for _ in batch)
+        sql = f"SELECT identity,revision,payload FROM searches WHERE identity IN ({placeholders})"
+        for identity, checksum, payload in connection.execute(sql, tuple(batch)):
+            check_read_cancelled()
+            key, binding, revision = batch[identity]
             try:
-                with self._connect(readonly=True) as connection:
-                    for key, (binding, revision) in bindings.items():
-                        check_read_cancelled()
-                        record = self._decode(connection.execute("SELECT revision,payload FROM searches WHERE identity=?", (self.search_identity(binding, key, revision),)).fetchone())
-                        projection = memory.get(key) or (record.get("projection") if record and record.get("binding") == binding and record.get("question_revision") == revision else None)
-                        if projection and projection_matches(projection, query):
-                            found.add(key)
-                return found
-            except (OSError, sqlite3.DatabaseError, ValueError, TypeError, KeyError):
-                pass
+                record = self._decode((checksum, payload))
+                if (record and record.get("key") == key and record.get("binding") == binding
+                        and record.get("question_revision") == revision
+                        and _matches_tokens(record.get("projection"), tokens)):
+                    yield key
+            except (ValueError, TypeError, KeyError, RecursionError):
+                continue
+
+    def search_many(self, bindings, query, *, memory=None):
+        """Prefer the current in-memory range, then check only unresolved identities."""
+        tokens = _query_tokens(query)
+        memory = memory or {}
+        found = set()
         for key, projection in memory.items():
-            if projection_matches(projection, query):
+            check_read_cancelled()
+            if key in bindings and _matches_tokens(projection, tokens):
                 found.add(key)
-        return found
+        if not self.path.exists() or bindings.keys() <= memory.keys():
+            return found
+        persisted = set()
+        try:
+            with self._connect(readonly=True) as connection:
+                connection.execute("BEGIN")
+                batch = {}
+                for key, (binding, revision) in bindings.items():
+                    check_read_cancelled()
+                    if key in memory:
+                        continue
+                    identity = self.search_identity(binding, key, revision)
+                    batch[identity] = (key, binding, revision)
+                    if len(batch) == SEARCH_BATCH_SIZE:
+                        persisted.update(self._search_batch(connection, batch, tokens))
+                        batch.clear()
+                if batch:
+                    persisted.update(self._search_batch(connection, batch, tokens))
+        except (OSError, sqlite3.DatabaseError):
+            # Never publish a partial scan after losing the read transaction.
+            return found
+        return found | persisted
 
     def revision(self, preview):
         """Read the compare-and-swap token without creating a database."""
@@ -483,7 +521,7 @@ class WordListingSearchProvider:
 
     def __init__(self, index, bindings, memory=None):
         self.index, self.bindings, self.memory = index, bindings, memory or {}
-        self._lock, self._queries = threading.RLock(), {}
+        self._lock, self._queries = threading.RLock(), OrderedDict()
 
     def __deepcopy__(self, memo):
         return self
@@ -494,9 +532,18 @@ class WordListingSearchProvider:
             return True
         if key not in self.bindings or self.bindings[key][1] != revision:
             return False
-        with self._lock:
-            if query not in self._queries:
-                self._queries[query] = frozenset(self.index.search_many(self.bindings, query, memory=self.memory))
-                while len(self._queries) > 4:
-                    del self._queries[next(iter(self._queries))]
+        while not self._lock.acquire(timeout=.05):
+            check_read_cancelled()
+        try:
+            check_read_cancelled()
+            if query in self._queries:
+                self._queries.move_to_end(query)
+            else:
+                hits = self.index.search_many(self.bindings, query, memory=self.memory)
+                check_read_cancelled()
+                self._queries[query] = frozenset(hits)
+                if len(self._queries) > 4:
+                    self._queries.popitem(last=False)
             return key in self._queries[query]
+        finally:
+            self._lock.release()
