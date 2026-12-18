@@ -59,6 +59,21 @@ def test_adapter_keeps_teacher_goal_unknown_taxonomy_and_does_not_mutate():
     assert PAYLOAD == before
 
 
+def test_desktop_compiler_request_has_a_stable_offline_envelope():
+    request = build_request(PAYLOAD, SECTIONS)
+    assert set(request) == {
+        "schema_version", "request_id", "section_keys", "target_year", "grade", "month",
+        "paper_kind", "theme", "learning_targets", "teacher_constraints", "desired_output",
+        "visual_type",
+    }
+    assert request["schema_version"] == "1.0.0"
+    assert request["grade"] == 10 and request["section_keys"] == list(SECTIONS)
+    assert request["paper_kind"] == "theme_practice"
+    assert request["desired_output"]["artifact"] == "prompt_bundle"
+    assert request["theme"]["title"] == PAYLOAD["title"]
+    assert 1 <= request["month"] <= 12
+
+
 def test_native_request_matches_real_compiler_contract():
     from jsonschema import Draft202012Validator
 
@@ -66,6 +81,8 @@ def test_native_request_matches_real_compiler_contract():
         "sh-chem-db/05_命题热点素材/hotspot_theme_pipeline_v1_2026-08-28/"
         "prompt_distillation_workbench_v1/contracts/prompt_build_request.schema.json"
     )
+    if not (Path(__file__).resolve().parents[4] / "sh-chem-db").exists():
+        pytest.skip("Requires the separately installed local prompt compiler schema")
     schema = json.loads(contract.read_text(encoding="utf-8"))
     Draft202012Validator(schema).validate(build_request(PAYLOAD, SECTIONS))
 

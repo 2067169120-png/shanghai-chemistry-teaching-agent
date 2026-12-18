@@ -17,6 +17,7 @@ def _desktop_sources() -> list[Path]:
     return sorted(
         [
             *INTEGRATION_ROOT.glob("desktop_*.py"),
+            *(INTEGRATION_ROOT / "desktop_api").glob("*.py"),
             *(INTEGRATION_ROOT / "desktop_workbench").glob("*.py"),
             ENTRY,
         ]
@@ -87,13 +88,23 @@ def test_desktop_entry_and_sources_contain_no_browser_or_local_service_surface()
         for value in forbidden:
             assert value not in folded, f"{value!r} leaked into {path.name}"
         if "<ht" + "ml" in folded:
-            # QTextDocument's limited rich text is a native Qt renderer, not a
-            # web page. Only the local, escaped Word reader may own a document.
-            assert path == INTEGRATION_ROOT / "desktop_workbench/word_lesson_reader.py"
-            assert "class _localdocument(qtextdocument):" in folded
-            assert "class _localbrowser(qtextbrowser):" in folded
-            assert "self.browser.setopenlinks(false)" in folded
-            assert "self.browser.setopenexternallinks(false)" in folded
+            # Only the two native rich-text readers and the exported offline
+            # report are allowed to construct complete HTML documents.
+            if path == INTEGRATION_ROOT / "desktop_exam_report.py":
+                assert "def html_report(" in folded
+                assert "include_names=false" in folded and "escape(" in folded
+                assert "<script" not in folded and "pyside6" not in folded
+                continue
+            if path == INTEGRATION_ROOT / "desktop_workbench/lesson_node_preview.py":
+                assert "class _contentbrowser(qtextbrowser):" in folded
+                assert "self.images.get(url.tostring(), qimage())" in folded
+                assert "escape(" in folded
+            else:
+                assert path == INTEGRATION_ROOT / "desktop_workbench/word_lesson_reader.py"
+                assert "class _localdocument(qtextdocument):" in folded
+                assert "class _localbrowser(qtextbrowser):" in folded
+            assert ".setopenlinks(false)" in folded
+            assert ".setopenexternallinks(false)" in folded
             assert "def loadresource(" in folded
 
 
@@ -170,7 +181,8 @@ def test_desktop_import_surface_previews_analysis_handouts_and_folder_selection(
     tasks = (INTEGRATION_ROOT / "desktop_workbench" / "tasks.py").read_text(
         encoding="utf-8"
     )
-    assert "预览指定一轮复习解析版（98 份）" in dialogs
+    assert "self.corpus_button.clicked.connect(self._run_one_round_corpus)" in dialogs
+    assert "98 份解析版 Word，再选择导入" in dialogs
     corpus = _method(dialogs, "ImportDialog", "_run_one_round_corpus")
     assert _attribute_calls(corpus, "teaching_pack_analysis_files")
     for method in (corpus, _method(dialogs, "ImportDialog", "_save")):
@@ -229,4 +241,6 @@ def test_desktop_theme_is_application_wide_for_native_dialogs() -> None:
     )
     assert "application.setStyleSheet(WORKBENCH_STYLE)" in app
     assert "QDialog" in window
-    assert "QWidget#PageViewport" in window
+    style = (INTEGRATION_ROOT / "desktop_workbench/studio_style.py").read_text(encoding="utf-8")
+    assert "self.setStyleSheet(WORKBENCH_STYLE)" in window
+    assert "QWidget#PageViewport" in style

@@ -21,7 +21,7 @@ from .desktop_handout_questions import HandoutQuestionFacade
 from .desktop_handout_sources import handout_source_context
 from .desktop_lesson_composition import digest, validate_resource
 from .desktop_preparation_images import (PreparationImageStore,
-    normalize_image_assets, verify_image_bytes)
+    normalize_image_assets)
 from .desktop_publication_claims import claim_file, release_file_claims
 from .desktop_word_source_reference import _COMMIT_LOCK, _commit_images
 from .reader_cancellation import check_read_cancelled, publication_guard
@@ -188,9 +188,9 @@ class _StagingFacade:
         # descriptor. Injected ports keep their original validation contract.
         if name in {'_imported_word_source', '_restore_visual_import_sources',
                     'imported_word_path', 'imported_word_sources', 'imported_word_asset'}:
+            from .desktop_facade import DesktopWorkbenchFacade
             function = getattr(value, '__func__', None)
-            if (function is not None
-                    and function.__module__ == 'integrations.deeptutor_shchem_v1.desktop_facade'):
+            if function is getattr(DesktopWorkbenchFacade, name):
                 return function.__get__(self, type(self))
         return value
 

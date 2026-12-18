@@ -360,17 +360,21 @@ def test_window_student_basket_signal_updates_the_real_composer(env):
     try:
         window.show()
         app.processEvents()
-        assert window.paper_page.model.themes == []
-        original_summary = window.paper_page.summary_label.text()
+        # The native independent editor must reflect a basket change without
+        # implicitly creating or overwriting a saved paper.
+        workspace = window.paper_page._composer
+        assert workspace._mixed_panel is None and not workspace.new_button.isEnabled()
+        original_summary = workspace.scope_label.text()
         preview = _preview(env)
         key = preview.recommendations[0].key
         env.facade.student_practice_theme_detail(preview, key)
         count = env.facade.add_student_practice_to_basket(preview, key)
         window.student_page.basket_changed.emit(count)
         app.processEvents()
-        assert len(window.paper_page.model.themes) == 1
-        assert window.paper_page.summary_label.text() != original_summary
-        assert "1" in window.paper_page.summary_label.text()
+        assert len(env.facade.basket()) == 1
+        assert workspace._mixed_panel is None and workspace.new_button.isEnabled()
+        assert workspace.scope_label.text() != original_summary
+        assert "公共题篮 1 项" in workspace.scope_label.text()
     finally:
         window.close()
         app.processEvents()
