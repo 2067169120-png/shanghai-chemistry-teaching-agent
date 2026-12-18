@@ -1,6 +1,6 @@
-from __future__ import annotations
-
 """Thread-safe Qt bridge for local reader and draft operations."""
+
+from __future__ import annotations
 
 import threading
 import uuid
@@ -9,6 +9,9 @@ from typing import Any
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 from ..reader_cancellation import ReadCancelled, TaskCancellationEvent, read_cancel_scope
+
+
+_WORKER_SIGNALS = ("started", "progress", "succeeded", "failed", "cancelled", "cancelled_detail", "finished")
 
 
 def _safe_failure_message(error: BaseException) -> str:
@@ -121,7 +124,7 @@ class DesktopTaskBridge(QObject):
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(max(2, min(4, self._pool.maxThreadCount())))
         self._workers: dict[str, _FunctionWorker] = {}
-        self._cancel_events: dict[str, threading.Event] = {}
+        self._cancel_events: dict[str, TaskCancellationEvent] = {}
         self._shutting_down = False
 
     def _ensure_open(self) -> None:
@@ -152,7 +155,7 @@ class DesktopTaskBridge(QObject):
         on_failure: Callable[[str], None] | None = None,
     ) -> None:
         worker.signals.finished.connect(self._forget)
-        for name in ("started", "progress", "succeeded", "failed", "cancelled", "cancelled_detail", "finished"):
+        for name in _WORKER_SIGNALS:
             getattr(worker.signals, name).connect(
                 lambda *args, name=name: self._emit_while_open("task_" + name, *args)
             )
@@ -171,15 +174,7 @@ class DesktopTaskBridge(QObject):
         on_success: Callable[[Any], None] | None = None,
         on_failure: Callable[[str], None] | None = None,
     ) -> str:
-        self._ensure_open()
-        task_id = uuid.uuid4().hex
-        cancel_event = TaskCancellationEvent()
-        worker = _FunctionWorker(task_id, label, operation, cancel_event)
-        self._connect_worker(worker, on_success=on_success, on_failure=on_failure)
-        self._workers[task_id] = worker
-        self._cancel_events[task_id] = cancel_event
-        self._pool.start(worker)
-        return task_id
+        return self._submit(label, operation, on_success=on_success, on_failure=on_failure)
 
     def submit_progress(
         self,
@@ -192,20 +187,33 @@ class DesktopTaskBridge(QObject):
     ) -> str:
         """Run a cancellable operation that reports thread-safe progress."""
 
+        return self._submit(
+            label, operation, progress_aware=True, on_progress=on_progress,
+            on_success=on_success, on_failure=on_failure,
+        )
+
+    def _submit(
+        self,
+        label: str,
+        operation: Callable[..., Any],
+        *,
+        progress_aware: bool = False,
+        on_progress: Callable[[Any], None] | None = None,
+        on_success: Callable[[Any], None] | None,
+        on_failure: Callable[[str], None] | None,
+    ) -> str:
         self._ensure_open()
         task_id = uuid.uuid4().hex
         cancel_event = TaskCancellationEvent()
-        worker = _FunctionWorker(
-            task_id,
-            label,
-            operation,
-            cancel_event,
-            progress_aware=True,
-        )
+        worker = _FunctionWorker(task_id, label, operation, cancel_event, progress_aware=progress_aware)
         self._connect_worker(worker, on_progress=on_progress, on_success=on_success, on_failure=on_failure)
         self._workers[task_id] = worker
         self._cancel_events[task_id] = cancel_event
-        self._pool.start(worker)
+        try:
+            self._pool.start(worker)
+        except Exception:
+            self._forget(task_id)
+            raise
         return task_id
 
     def cancel(self, task_id: str) -> bool:
@@ -215,9 +223,13 @@ class DesktopTaskBridge(QObject):
         return False
 
     def cancel_all(self) -> None:
-        for event in self._cancel_events.values():
+        for event in tuple(self._cancel_events.values()):
             event.set()
-        self._pool.clear()
+        # Live pages rely on the cancellation and finished signals to clear
+        # disabled controls. Queued jobs run only the worker's cancellation
+        # prologue. During shutdown no further UI delivery is permitted.
+        if self._shutting_down:
+            self._pool.clear()
 
     def shutdown(self, milliseconds: int = 5000) -> bool:
         """Cancel in-flight work and detach GUI callbacks before teardown.
@@ -238,7 +250,7 @@ class DesktopTaskBridge(QObject):
                 # QObject.disconnect() enters PySide's overloaded signature
                 # resolver, which scans imported modules during cold shutdown.
                 # Disconnect the actual signal instances instead.
-                for name in ("started", "progress", "succeeded", "failed", "cancelled", "cancelled_detail", "finished"):
+                for name in _WORKER_SIGNALS:
                     try:
                         getattr(worker.signals, name).disconnect()
                     except (RuntimeError, TypeError):

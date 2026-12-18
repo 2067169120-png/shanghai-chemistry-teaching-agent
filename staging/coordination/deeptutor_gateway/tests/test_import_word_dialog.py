@@ -502,6 +502,8 @@ def test_main_window_navigates_only_after_accepted_successful_append(
         library_page=SimpleNamespace(invalidate_catalogs=lambda: invalidations.append(True)),
         navigate=routes.append,
     )
+    shell.stack = SimpleNamespace(currentWidget=lambda: shell.library_page)
+    shell._prepare_paper_navigation = lambda route: main_module.TeacherWorkbenchWindow._prepare_paper_navigation(shell, route)
     main_module.TeacherWorkbenchWindow.open_import(shell)
     assert references == ([reference] if accepted else [])
     assert routes == (["preparation"] if accepted and appended else [])

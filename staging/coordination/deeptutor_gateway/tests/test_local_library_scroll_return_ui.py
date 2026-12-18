@@ -11,7 +11,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QAbstractSlider, QLabel, QLayout, QVBoxLayout, QWidget
 import pytest
 
-from test_local_word_library_entry_ui import app, Tasks, dispose, memory_facade, receipt
+from test_local_word_library_entry_ui import app as app, Tasks, dispose, memory_facade, receipt
 from integrations.deeptutor_shchem_v1.desktop_workbench.dialogs import ImportDialog
 from integrations.deeptutor_shchem_v1.desktop_workbench.question_explorer_page import QuestionExplorerPage
 from integrations.deeptutor_shchem_v1.desktop_workbench import main_window
@@ -51,6 +51,8 @@ def visible_library(app):
     page.curriculum = {'section': 'synthetic-current-section'}
     page._curriculum_label = '合成当前章节'
     owner.paper_page = SimpleNamespace(update_basket_count=lambda _: None)
+    owner.stack = SimpleNamespace(currentWidget=lambda: owner.library_page)
+    owner._prepare_paper_navigation = lambda route: main_window.TeacherWorkbenchWindow._prepare_paper_navigation(owner, route)
     owner.preparation_page = SimpleNamespace(import_word_reference=lambda _: True)
     owner.routes = []
     owner.navigate = owner.routes.append

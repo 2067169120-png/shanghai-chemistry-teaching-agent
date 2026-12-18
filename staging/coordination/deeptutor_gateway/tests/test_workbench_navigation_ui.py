@@ -138,3 +138,17 @@ def test_reference_opens_verified_synthetic_pdf_at_the_right_page_and_releases_i
     panel.query.setText("no hit")
     assert panel.selected() is None and not panel.open_button.isEnabled()
     panel.close()
+
+def test_status_tracks_concurrent_work_and_keeps_the_last_failure(window):
+    win, app = window
+    settle(app, lambda: not win.tasks._workers and not win._running_tasks)
+    win._task_started("a", "读取备课")
+    win._task_started("b", "读取教材")
+    assert "2 项" in win.task_count.text() and win.task_count.isVisible()
+    win._task_finished("b")
+    assert win.statusBar().currentMessage() == "读取备课…"
+    assert "1 项" in win.task_count.text()
+    win._task_failed("a", "读取备课", "请检查文件")
+    win._task_finished("a")
+    assert "请检查文件" in win.statusBar().currentMessage()
+    assert not win.task_count.isVisible()

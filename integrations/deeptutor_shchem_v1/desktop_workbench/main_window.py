@@ -238,6 +238,7 @@ class TeacherWorkbenchWindow(QMainWindow):
             handout_materials_requested.connect(self._handout_materials_to_preparation)
         self._paper_reference_loading = False
         self.paper_page.preparation_requested.connect(self._paper_to_preparation)
+        self._running_tasks: dict[str, str] = {}
         self.tasks.task_started.connect(self._task_started)
         self.tasks.task_failed.connect(self._task_failed)
         self.tasks.task_cancelled.connect(self._task_cancelled)
@@ -264,6 +265,12 @@ class TeacherWorkbenchWindow(QMainWindow):
         self.environment_button.setAccessibleName("检查本机版本、依赖与排版工具")
         self.environment_button.setEnabled(getattr(self.facade, "paths", None) is not None)
         self.environment_button.clicked.connect(self.open_environment)
+        self.task_count = QLabel()
+        self.task_count.setTextFormat(Qt.TextFormat.PlainText)
+        self.task_count.setObjectName("Badge")
+        self.task_count.setAccessibleName("运行中的本地任务数量")
+        self.task_count.hide()
+        status.addPermanentWidget(self.task_count)
         status.addPermanentWidget(self.environment_button)
         status.addPermanentWidget(self.mode_label)
         status.addPermanentWidget(self.version_label)
@@ -757,6 +764,7 @@ class TeacherWorkbenchWindow(QMainWindow):
             self.rail_layout.setSpacing(3 if short else 5)
             self.brand.setText("沪化" if compact else "沪上化学智研台")
             self.brand_sub.setVisible(not compact and not short)
+            self.task_count.setVisible(bool(self._running_tasks) and not compact)
             self.brand_mark.setVisible(width >= 980)
             self.top_layout.setContentsMargins(8 if compact else 22, 8, 8 if compact else 22, 8)
             self.top_title.setVisible(not compact)
@@ -802,20 +810,37 @@ class TeacherWorkbenchWindow(QMainWindow):
             shutdown()
         event.accept()
 
-    def _task_started(self, _task_id: str, label: str) -> None:
-        self.statusBar().showMessage(f"{label}…")
+    def _show_running_tasks(self, *, preserve_message=False):
+        count = len(self._running_tasks)
+        self.task_count.setText(f"{count} 项进行中")
+        self.task_count.setVisible(bool(count) and self.width() >= 720)
+        if preserve_message:
+            return
+        # Only use the short UI labels. Progress payloads can contain a
+        # teacher's local text or paths and never belong in the status area.
+        if count:
+            label = next(reversed(self._running_tasks.values()))
+            self.statusBar().showMessage(f"{label}…")
+        else:
+            self.statusBar().showMessage("本地工作台已就绪", 3000)
+
+    def _task_started(self, task_id: str, label: str) -> None:
+        self._running_tasks[task_id] = label
+        self._show_running_tasks()
         self._schedule_textbook_preparation_context()
 
     def _task_failed(self, _task_id: str, label: str, message: str) -> None:
         self.statusBar().showMessage(f"{label}：{message}", 7000)
 
-    def _task_cancelled(self, _task_id: str, label: str) -> None:
-        self.statusBar().showMessage(f"{label}已取消。", 4000)
+    def _task_cancelled(self, task_id: str, label: str) -> None:
+        if len(self._running_tasks) == 1 and task_id in self._running_tasks:
+            self.statusBar().showMessage(f"{label}已取消。", 4000)
 
-    def _task_finished(self, _task_id: str) -> None:
+    def _task_finished(self, task_id: str) -> None:
         self._schedule_textbook_preparation_context()
-        if self.statusBar().currentMessage().endswith("…"):
-            self.statusBar().showMessage("本地工作台已就绪", 3000)
+        last = next(reversed(self._running_tasks.values()), None)
+        self._running_tasks.pop(task_id, None)
+        self._show_running_tasks(preserve_message=self.statusBar().currentMessage() != f"{last}…")
 
 
 __all__ = ["PAGE_TITLES", "PRIMARY_NAVIGATION", "ROUTE_ORDER", "ALL_ROUTES", "TOKENS",

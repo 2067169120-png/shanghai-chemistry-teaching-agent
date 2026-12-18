@@ -153,3 +153,47 @@ def test_timed_out_worker_cannot_publish_after_later_completion(app, monkeypatch
     assert bridge.wait_for_done(2000)
     drain(app)
     assert delivered == [] and errors == []
+
+
+def test_live_cancel_all_delivers_every_queued_terminal_signal_without_running_queued_work(app):
+    bridge = DesktopTaskBridge()
+    bridge._pool.setMaxThreadCount(1)
+    started, release = Event(), Event()
+    cancelled, finished, calls = [], [], []
+    bridge.task_cancelled.connect(lambda task, _label: cancelled.append(task))
+    bridge.task_finished.connect(finished.append)
+
+    def hold():
+        started.set()
+        assert release.wait(4)
+
+    first = bridge.submit("第一份读取", hold)
+    try:
+        assert started.wait(2)
+        second = bridge.submit("第二份读取", lambda: calls.append("should not run"))
+        bridge.cancel_all()
+        release.set()
+        assert bridge.wait_for_done(3000)
+        drain(app)
+        assert sorted(cancelled) == sorted(finished) == sorted([first, second])
+        assert not calls and not bridge._workers and not bridge._cancel_events
+        bridge.submit("下一份读取", lambda: "ready", on_success=calls.append)
+        assert bridge.wait_for_done(2000)
+        drain(app)
+        assert calls == ["ready"]
+    finally:
+        release.set()
+        bridge.shutdown(2000)
+
+
+def test_failed_submission_does_not_leak_a_phantom_task(app, monkeypatch):
+    bridge = DesktopTaskBridge()
+
+    def fail(_worker):
+        raise RuntimeError("unavailable")
+
+    monkeypatch.setattr(bridge._pool, "start", fail)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        bridge.submit("读取资料", lambda: None)
+    assert not bridge._workers and not bridge._cancel_events
+    bridge.shutdown(2000)
