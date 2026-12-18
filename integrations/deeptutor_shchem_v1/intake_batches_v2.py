@@ -1,4 +1,8 @@
 from __future__ import annotations
+from .json_codec import (
+    canonical_json_bytes as _canonical_json_bytes,
+    strict_json_loads as _strict_json_loads,
+)
 from .reader_cancellation import ReadCancelled, check_read_cancelled
 
 """Formal multi-file, page-pixel visual intake candidate core (v2).
@@ -17,7 +21,6 @@ import base64
 import hashlib
 import io
 import itertools
-import json
 import os
 import re
 import threading
@@ -100,16 +103,9 @@ class IntakeBatchV2Error(ValueError):
 
 
 def canonical_json_bytes(value: Any) -> bytes:
-    """The one canonical byte contract used for every v2 subject hash."""
-
+    """Preserve the public batch error contract for non-serializable content."""
     try:
-        return json.dumps(
-            value,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        ).encode("utf-8")
+        return _canonical_json_bytes(value)
     except (TypeError, ValueError):
         raise IntakeBatchV2Error(
             "canonical_json_invalid", "value cannot be encoded as canonical JSON"
@@ -117,25 +113,9 @@ def canonical_json_bytes(value: Any) -> bytes:
 
 
 def strict_json_loads(raw: bytes | str) -> Any:
-    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
-    def reject_constant(_value: str) -> None:
-        raise ValueError("non-finite number")
-
     try:
-        text = raw.decode("utf-8", errors="strict") if isinstance(raw, bytes) else raw
-        return json.loads(
-            text,
-            object_pairs_hook=unique,
-            parse_constant=reject_constant,
-        )
-    except (UnicodeDecodeError, ValueError, json.JSONDecodeError):
+        return _strict_json_loads(raw)
+    except ValueError:
         raise IntakeBatchV2Error(
             "provider_output_invalid_json",
             "visual provider output is not strict UTF-8 JSON",

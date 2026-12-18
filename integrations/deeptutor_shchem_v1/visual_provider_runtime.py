@@ -16,6 +16,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .json_codec import (
+    canonical_json_bytes as canonical_json_bytes,
+    strict_json_loads as strict_json_loads,
+)
 from .intake_imports import (
     LocalPageRenderer,
     PageRenderer,
@@ -47,36 +51,6 @@ class VisualProviderRuntimeError(ValueError):
         super().__init__(message)
         self.code = code
         self.status = status
-
-
-def canonical_json_bytes(value: Any) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-
-
-def strict_json_loads(raw: bytes | str) -> Any:
-    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
-    def reject_constant(_value: str) -> None:
-        raise ValueError("non-finite number")
-
-    text = raw.decode("utf-8", errors="strict") if isinstance(raw, bytes) else raw
-    return json.loads(
-        text,
-        object_pairs_hook=unique,
-        parse_constant=reject_constant,
-    )
 
 
 def prepare_egress_image(path: Path, mime_type: str) -> tuple[str, bytes, int, int]:

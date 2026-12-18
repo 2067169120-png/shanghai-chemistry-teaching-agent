@@ -22,6 +22,10 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from .json_codec import (
+    canonical_json_bytes as _canonical_json_bytes,
+    strict_json_loads as _strict_json_loads,
+)
 from .desktop_model_usage import UsageRequestMetadata, make_usage_metadata, record_transport_call
 
 from .model_provider_settings import (
@@ -268,39 +272,6 @@ class _ResolvedHTTPConnection(http.client.HTTPConnection):
         if last_error is not None:
             raise last_error
         raise socket.gaierror()
-
-
-def _canonical_json_bytes(value: Any) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-
-
-def _strict_json_loads(raw: bytes | str) -> Any:
-    def reject_duplicate(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
-    def reject_constant(_value: str) -> None:
-        raise ValueError("non-finite number")
-
-    if isinstance(raw, bytes):
-        text = raw.decode("utf-8", errors="strict")
-    else:
-        text = raw
-    return json.loads(
-        text,
-        object_pairs_hook=reject_duplicate,
-        parse_constant=reject_constant,
-    )
 
 
 def _build_request(context: ModelProviderProbeContext) -> SyntheticProbeRequest:

@@ -1,6 +1,6 @@
-from __future__ import annotations
-
 """Small, crash-safe personal state store for the native window."""
+
+from __future__ import annotations
 
 import hashlib
 import json
@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from .json_codec import canonical_digest, strict_json_loads
 
 STATE_SCHEMA = "shchem.desktop-state.v1"
 _SENSITIVE_FIELD_PARTS = ("api_key", "secret_value", "credential_value")
@@ -49,8 +51,7 @@ def _draft_snapshot(value, draft_id):
     record = value["drafts"].get(draft_id)
     if draft_id in value["drafts"] and not isinstance(record, dict):
         raise DesktopStateError("当前草稿无法读取，已保留原记录。")
-    digest = hashlib.sha256(json.dumps(record, ensure_ascii=False, sort_keys=True,
-        separators=(",", ":"), allow_nan=False).encode("utf-8")).hexdigest()
+    digest = canonical_digest(record)
     revision = value.get("draft_revisions", {}).get(draft_id, "legacy:" + digest)
     return DraftSnapshot(draft_id, deepcopy(record), revision, digest)
 
@@ -100,9 +101,7 @@ class BasketSnapshot:
 
 def _basket_snapshot(value: dict[str, Any], *, history_reset=False) -> BasketSnapshot:
     rows = _basket_rows(value)
-    digest = hashlib.sha256(json.dumps(
-        rows, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False,
-    ).encode("utf-8")).hexdigest()
+    digest = canonical_digest(rows)
     revision = value.get("basket_revision")
     if revision is None and "basket_revision" not in value:
         revision = "legacy:" + digest
@@ -148,11 +147,11 @@ class DesktopStateStore:
         self._lock = _shared_lock(self.path)
 
     def _read_unlocked(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return _default_state()
         try:
-            value = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            value = strict_json_loads(self.path.read_bytes())
+        except FileNotFoundError:
+            return _default_state()
+        except (OSError, ValueError) as exc:
             raise DesktopStateError("个人工作台状态无法读取。") from exc
         if not isinstance(value, dict) or value.get("schema_version") != STATE_SCHEMA:
             raise DesktopStateError("个人工作台状态版本不受支持。")
@@ -201,15 +200,18 @@ class DesktopStateStore:
         if "teaching_templates" in value:
             from .desktop_teaching_templates import validate_library
             validate_library(value["teaching_templates"])
-        value = deepcopy(value)
-        value["schema_version"] = STATE_SCHEMA
-        value["updated_at"] = utc_now()
-        self.root.mkdir(parents=True, exist_ok=True)
-        encoded = json.dumps(
-            value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False,
-        ).encode("utf-8")
+        # The document is local to this locked transaction. Only its envelope
+        # changes during serialization; lesson bodies can be large.
+        document = {**value, "schema_version": STATE_SCHEMA, "updated_at": utc_now()}
+        try:
+            encoded = json.dumps(
+                document, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False,
+            ).encode("utf-8")
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise DesktopStateError("个人工作台状态无法编码，已保留原记录。") from exc
         temporary: Path | None = None
         try:
+            self.root.mkdir(parents=True, exist_ok=True)
             descriptor, name = tempfile.mkstemp(prefix=".desktop-state-", suffix=".tmp", dir=self.root)
             temporary = Path(name)
             with os.fdopen(descriptor, "wb") as handle:
@@ -232,15 +234,23 @@ class DesktopStateStore:
                     pass
 
     def snapshot(self) -> dict[str, Any]:
+        # Each read parses a fresh document. No mutable object is shared with
+        # another caller or retained by the store.
         with self._lock:
-            return deepcopy(self._read_unlocked())
+            return self._read_unlocked()
 
-    def _update(self, operation: Callable[[dict[str, Any]], None | bool], *, basket_write=False, finalize=None) -> dict[str, Any]:
+    @contextmanager
+    def _locked_document(self):
+        """Verify the same on-disk version before invoking any edit callback."""
         with self._lock, _state_file_lock(self.path):
             token = self._disk_token()
             value = self._read_unlocked()
             if self._disk_token() != token:
                 raise BasketConflictError("个人状态在读取时发生变化，请重新读取后核对。")
+            yield value, token
+
+    def _update(self, operation: Callable[[dict[str, Any]], None | bool], *, basket_write=False, finalize=None) -> dict[str, Any]:
+        with self._locked_document() as (value, token):
             before = deepcopy(value["basket"])
             old_drafts = deepcopy(value["drafts"])
             if operation(value) is False:
@@ -260,15 +270,24 @@ class DesktopStateStore:
             self._write_unlocked(value, expected_token=token)
             return deepcopy(value)
 
+    def _save_preferences(self, section: str, **changes: Any) -> None:
+        """Only merge preference fields. Never copy or revise unrelated drafts."""
+        with self._locked_document() as (value, token):
+            current = value.get(section, {})
+            if not isinstance(current, dict):
+                raise DesktopStateError("个人偏好无法读取，已保留原记录。")
+            updated = {**current, **changes}
+            if updated != current:
+                value[section] = updated
+                self._write_unlocked(value, expected_token=token)
+
     def window_state(self) -> dict[str, str]:
         value = self.snapshot().get("window")
         return {key: item for key, item in value.items()
                 if key in {"geometry", "layout"} and isinstance(item, str)}
 
     def save_window_state(self, *, geometry: str, layout: str) -> None:
-        def operation(value: dict[str, Any]) -> None:
-            value["window"] = {"geometry": geometry, "layout": layout}
-        self._update(operation)
+        self._save_preferences("window", geometry=geometry, layout=layout)
 
     def basket(self) -> list[dict[str, Any]]:
         return list(self.basket_snapshot().rows)
@@ -351,11 +370,7 @@ class DesktopStateStore:
     def save_studio_favorites(self, keys: list[str]) -> None:
         if not isinstance(keys, list) or any(not isinstance(key, str) or len(key) > 60 for key in keys):
             raise DesktopStateError("模板收藏标识不正确。")
-        def operation(value):
-            studio = dict(value.get("studio", {}))
-            studio["favorites"] = sorted(set(keys))
-            value["studio"] = studio
-        self._update(operation)
+        self._save_preferences("studio", favorites=sorted(set(keys)))
 
     def save_draft(self, draft_id: str, payload: dict[str, Any]) -> None:
         if not draft_id or not isinstance(draft_id, str):

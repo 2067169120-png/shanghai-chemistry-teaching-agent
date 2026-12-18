@@ -19,6 +19,10 @@ import time
 from typing import Any, Literal, Protocol
 import uuid
 
+from .json_codec import (
+    canonical_digest as _canonical_digest,
+    strict_json_loads as _strict_json_loads,
+)
 from .archived_wechat_crop_revision import presentation_fingerprint
 from .candidate_review import Wave1CandidateReviewReader
 from .curriculum_workbench import CurriculumWorkbenchReader
@@ -864,38 +868,6 @@ def _error_code(error: BaseException) -> str:
 
 def _safe_int(value: Any) -> int | None:
     return value if type(value) is int and value >= 0 else None
-
-
-def _canonical_digest(value: Any) -> str:
-    raw = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
-
-
-def _strict_json_loads(raw: bytes) -> Any:
-    """Decode a bounded local descriptor without accepting duplicate keys."""
-
-    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
-    def reject_constant(_value: str) -> None:
-        raise ValueError("non-finite number")
-
-    return json.loads(
-        raw.decode("utf-8", errors="strict"),
-        object_pairs_hook=unique,
-        parse_constant=reject_constant,
-    )
 
 
 def _normalize_visual_failure_codes(

@@ -12,6 +12,10 @@ from typing import Any, Protocol
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
+from .json_codec import (
+    canonical_json_bytes as _canonical_json_bytes,
+    strict_json_loads as _strict_json_loads,
+)
 from .model_provider_probe import (
     FIXED_SYNTHETIC_PROMPT,
     FIXED_SYNTHETIC_PROMPT_BYTES,
@@ -261,16 +265,6 @@ class ProviderAdapter(Protocol):
     ) -> PreparedProviderRequest: ...
 
 
-def _canonical_json_bytes(value: Any) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-
-
 def _sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
@@ -459,22 +453,6 @@ def _provider_descriptor(
         "local_endpoint_policy": local_policy,
         "provider_policy": None,
     }
-
-
-def _strict_json_loads(raw: str | bytes) -> Any:
-    def reject_duplicate(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
-    def reject_constant(_value: str) -> None:
-        raise ValueError("non-finite number")
-
-    text = raw.decode("utf-8", errors="strict") if isinstance(raw, bytes) else raw
-    return json.loads(text, object_pairs_hook=reject_duplicate, parse_constant=reject_constant)
 
 
 def _prepared_request(

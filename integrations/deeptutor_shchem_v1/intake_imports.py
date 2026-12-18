@@ -1,4 +1,8 @@
 from __future__ import annotations
+from .json_codec import (
+    canonical_json_bytes as _canonical_json_bytes,
+    strict_json_loads as _strict_json_loads,
+)
 from .reader_cancellation import ReadCancelled, check_read_cancelled
 
 import base64
@@ -207,16 +211,6 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _canonical_json_bytes(value: Any) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-
-
 def _sha256_bytes(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
@@ -230,26 +224,6 @@ def _candidate_hash(value: Mapping[str, Any]) -> str:
     """Hash the immutable validated candidate, independent of its job record."""
 
     return _sha256_bytes(_canonical_json_bytes(value))
-
-
-def _strict_json_loads(raw: bytes | str) -> Any:
-    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-        result: dict[str, Any] = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("duplicate key")
-            result[key] = value
-        return result
-
-    def reject_constant(_value: str) -> None:
-        raise ValueError("non-finite number")
-
-    text = raw.decode("utf-8", errors="strict") if isinstance(raw, bytes) else raw
-    return json.loads(
-        text,
-        object_pairs_hook=unique,
-        parse_constant=reject_constant,
-    )
 
 
 def _validate_filename(value: Any, mime_type: str) -> str:
