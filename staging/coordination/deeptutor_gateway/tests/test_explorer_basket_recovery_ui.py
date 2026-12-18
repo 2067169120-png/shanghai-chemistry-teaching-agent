@@ -203,7 +203,8 @@ def page_probe(facade):
     card = SimpleNamespace(ready=True, entry={"key": "new", "lane": "master"}, add=QPushButton())
     page = SimpleNamespace(facade=facade, cards=[card], basket_button=QPushButton(),
                            basket_label=QLabel(), preview_button=QPushButton(),
-                           _adding=set(), _active_card=card)
+                           _adding=set(), _active_card=card, _unified_version=None,
+                           _entry_identity=QuestionExplorerPage._entry_identity)
     page._basket_unavailable = lambda: QuestionExplorerPage._basket_unavailable(page)
     page.refresh_basket = lambda: QuestionExplorerPage.refresh_basket(page)
     return page, card

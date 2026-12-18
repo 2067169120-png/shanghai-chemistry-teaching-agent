@@ -37,6 +37,9 @@ SCHEMA = (
 CATALOG = SHCHEM_ROOT / "catalog.csv"
 STUDENT_TOKEN = "material-intake-student-0123456789"
 
+if not SHCHEM_ROOT.exists():
+    pytest.skip("Requires the local material intake ledger and builder", allow_module_level=True)
+
 
 def canonical_sha256(value: object) -> str:
     raw = json.dumps(

@@ -18,6 +18,9 @@ FIXTURES = (
     / "staging/coordination/deeptutor_gateway/handout_multipage_answer_import_20260909/fixtures"
 )
 
+if not PRODUCT.exists():
+    pytest.skip("Requires the local native handout production archive", allow_module_level=True)
+
 
 def load_module(name, filename):
     spec = importlib.util.spec_from_file_location(name, NATIVE / "scripts" / filename)

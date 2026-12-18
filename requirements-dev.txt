@@ -2,3 +2,6 @@
 pytest>=8,<10
 ruff>=0.12,<1
 PyYAML>=6,<7
+# Source-led lesson PDF checks and the local textbook page/crop tool.
+reportlab>=4,<6
+PyMuPDF>=1.24,<2
