@@ -157,7 +157,10 @@
     "knowledge/textbook/reading-notes-20261006-halogen-properties-route.json",
     "knowledge/textbook/reading-notes-20261007-weak-electrolyte-connections.json",
     "knowledge/textbook/reading-notes-20261011-separation-source-repair.json",
-    "knowledge/textbook/visual-asset-caption-corrections-20261003.json"
+    "knowledge/textbook/visual-asset-caption-corrections-20261003.json",
+    "knowledge/textbook/20261016-uploaded/manifest.json",
+    "knowledge/textbook/20261016-uploaded/sections.json",
+    "knowledge/textbook/20261016-uploaded/excerpts.json"
   ],
   "note": "Explicit software schemas, icons and local science knowledge indexes already present in source; original PDF/Word documents and a clean registered library are supplied separately in the optional local-knowledge edition. Source review and teaching-use flags remain unchanged."
 }

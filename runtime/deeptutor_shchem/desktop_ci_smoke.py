@@ -19,7 +19,7 @@ def main():
     from integrations.deeptutor_shchem_v1.desktop_facade import build_default_facade
     from integrations.deeptutor_shchem_v1.desktop_version import DESKTOP_VERSION
     from integrations.deeptutor_shchem_v1.desktop_workbench.app import create_application
-    from integrations.deeptutor_shchem_v1.desktop_workbench.main_window import TeacherWorkbenchWindow, ROUTE_ORDER
+    from integrations.deeptutor_shchem_v1.desktop_workbench.main_window import TeacherWorkbenchWindow, ALL_ROUTES
 
     output = ROOT / "desktop-qa"
     output.mkdir(exist_ok=True)
@@ -45,9 +45,10 @@ def main():
         window.show()
         try:
             settle(lambda: not window.home_page._loading)
-            for route in ROUTE_ORDER:
-                window.navigate(route)
-                settle()
+            for route in ALL_ROUTES:
+                assert window.navigate(route)
+                page = window.pages[route]
+                settle(lambda: not getattr(page, "_loading", False))
                 assert window.isVisible() and window.isEnabled()
                 assert window.stack.currentWidget() is window.pages[route]
                 assert window.grab().save(str(output / f"{route}-empty.png"))
@@ -71,7 +72,7 @@ def main():
             report = {"version": DESKTOP_VERSION, "platform": platform.platform(),
                       "python": platform.python_version(), "qt_platform": os.environ["QT_QPA_PLATFORM"],
                       "source_commit": os.environ.get("GITHUB_SHA", "local"),
-                      "routes_opened": list(ROUTE_ORDER), "uncaught_errors": errors,
+                      "routes_opened": list(ALL_ROUTES), "uncaught_errors": errors,
                       "scope": "Native Qt source startup/navigation, empty personal library; not real-material acceptance or packaged EXE."}
             (output / "smoke-report.json").write_text(
                 json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

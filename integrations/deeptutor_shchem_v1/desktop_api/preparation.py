@@ -284,6 +284,18 @@ class PreparationOperations:
             snapshot["notices"].append(exc.message_zh)
         return snapshot
 
+    def textbook_reference_index(self):
+        from ..desktop_textbook_index import TextbookIndex
+
+        return TextbookIndex(self.paths.workspace_root)
+
+    def textbook_index_source(self, identity, revision, *, selected_file=None):
+        # Re-load the small catalogue so a dialog cannot authorize an original
+        # against a reference which changed after the selection.
+        return self.textbook_reference_index().read(
+            identity, revision, selected_file=selected_file, personal=self.textbook_workspace(),
+        )
+
     def textbook_workspace(self):
         from ..desktop_textbook_workspace import TextbookWorkspaceService
         return TextbookWorkspaceService(self.paths, self._state)

@@ -40,7 +40,7 @@ class TextbookBookshelfPage(QWidget):
         self.setAutoFillBackground(True)
         self.setObjectName('TextbookBookshelfPage')
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet('QWidget#TextbookBookshelfPage { background-color: #F8F7F2; }')
+        self.setStyleSheet("QWidget#TextbookBookshelfPage { background-color: #F3F6F8; }")
         self.facade, self.tasks = facade, tasks
         self._snapshot = None
         self._loading = False
@@ -90,6 +90,13 @@ class TextbookBookshelfPage(QWidget):
         self.book.setMinimumContentsLength(10)
         self.book.currentIndexChanged.connect(self._populate_sections)
         self.header_row.addWidget(self.book, 1)
+        self.index_button = QPushButton("五册速查")
+        self.index_button.setObjectName("QuietButton")
+        self.index_button.setAccessibleName("切换五册目录速查和教材选材")
+        self.index_button.setCheckable(True)
+        self.index_button.hide()
+        self.index_button.toggled.connect(self._toggle_index)
+        self.header_row.addWidget(self.index_button)
         self.import_button = QPushButton('导入教材PDF…')
         self.import_button.setObjectName('QuietButton')
         self.import_button.clicked.connect(self._import_books)
@@ -99,6 +106,15 @@ class TextbookBookshelfPage(QWidget):
         self.refresh_button.clicked.connect(self.refresh)
         self.header_row.addWidget(self.refresh_button)
         root.addLayout(self.header_row)
+        self._index_panel = None
+        self._index_source = None
+        self._shelf_body = QWidget()
+        self._shelf_body.setMinimumSize(0, 0)
+        root.addWidget(self._shelf_body, 1)
+        root = QVBoxLayout(self._shelf_body)
+        root.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(8)
         self.resume_bar = QWidget()
         resume_row = QHBoxLayout(self.resume_bar)
         resume_row.setContentsMargins(0, 0, 0, 0)
@@ -531,6 +547,31 @@ class TextbookBookshelfPage(QWidget):
         finally:
             self._placing_reader = False
 
+    def _toggle_index(self, checked):
+        if checked and self._index_panel is None:
+            from .textbook_index_panel import TextbookIndexPanel
+            self._index_panel = TextbookIndexPanel(self.facade, self.tasks, self)
+            self.layout().addWidget(self._index_panel, 1)
+        if checked:
+            self._index_panel.set_index(self._index_source)
+        if self._index_panel is not None:
+            self._index_panel.setVisible(checked)
+        self._shelf_body.setVisible(not checked)
+        self.book.setVisible(not checked)
+        self.index_button.setText("返回书架" if checked else "五册速查")
+        if checked:
+            self._index_panel.query.setFocus()
+
+    def _set_index(self, index):
+        self._index_source = index
+        # Empty installations can browse metadata immediately. Never replace
+        # the teacher's own registered volume or an active personal reader.
+        self.index_button.setVisible(index is not None and self.book.count() > 0)
+        self.index_button.setEnabled(index is not None)
+        with QSignalBlocker(self.index_button):
+            self.index_button.setChecked(index is not None and self.book.count() == 0)
+        self._toggle_index(self.index_button.isChecked())
+
     def refresh(self):
         if self._closed or self._loading or self.personal._busy:
             return
@@ -539,6 +580,7 @@ class TextbookBookshelfPage(QWidget):
             set_status(self.status, 'attention', '当前工作区暂未接入教材书架。')
             return
         self._loading = True
+        self.index_button.setEnabled(False)
         self._invalidate_knowledge_links()
         self._update_resume_button()
         self.personal.deactivate()
@@ -554,7 +596,16 @@ class TextbookBookshelfPage(QWidget):
         self.book.setEnabled(False)
         self.refresh_button.setEnabled(False)
         set_status(self.status, 'loading', '正在读取本地教材目录、知识和图表…')
-        def ready(value):
+        def load_shelf():
+            value = loader()
+            read_index = getattr(self.facade, "textbook_reference_index", None)
+            try:
+                index = read_index() if callable(read_index) else None
+            except (ValueError, OSError):
+                index = None
+            return {**value, "_reference_index": index}
+
+        def ready(result):
             if self._closed or request != self._load_request:
                 return
             self._loading = False
@@ -563,7 +614,11 @@ class TextbookBookshelfPage(QWidget):
             self.tree.setEnabled(True)
             self.book.setEnabled(True)
             current_book = self.book.currentData()
+            value = dict(result)
+            reference_index = value.pop("_reference_index", None)
             self._snapshot = deepcopy(value)
+            from ..desktop_textbook_index import shelf_search_text
+            self._search_text = shelf_search_text(self._snapshot)
             by_id = {r['concept_id']: r for r in value['concepts']}
             removed = len(self._checked)
             self._checked = {key:chosen for key,chosen in self._checked.items()
@@ -595,6 +650,7 @@ class TextbookBookshelfPage(QWidget):
                 index = self.book.findData(current_book)
                 self.book.setCurrentIndex(max(index, 0))
             self._populate_sections()
+            self._set_index(reference_index)
             self._update_resume_button()
             self._selection_text()
             message = f"已接入 {len(value['volumes'])} 册教材、{len(value['sections'])} 节；知识与图表仍待核对。"
@@ -612,6 +668,7 @@ class TextbookBookshelfPage(QWidget):
                 self._loading = False
                 self.import_button.setEnabled(True)
                 self._snapshot = None
+                self._set_index(None)
                 self.tree.clear();self.knowledge_list.clear();self.note_list.clear();self.asset_list.clear()
                 self.tree.setEnabled(False)
                 self.book.setEnabled(False)
@@ -624,7 +681,7 @@ class TextbookBookshelfPage(QWidget):
                 self.refresh_button.setEnabled(True)
                 self._update_resume_button()
             set_status(self.status, 'error', message)
-        self.tasks.submit('读取教材书架', loader, on_success=ready, on_failure=failed)
+        self.tasks.submit('读取教材书架', load_shelf, on_success=ready, on_failure=failed)
 
     def _populate_sections(self, *_):
         self.personal._capture_note_editor()
@@ -657,20 +714,15 @@ class TextbookBookshelfPage(QWidget):
             + f"\n另有 {self._snapshot.get('supplement_concept_count', 0)} 条知识按章首页、复习或项目栏目归组；编号节保持独立。"
             + f"\n仍有 {self._snapshot['unmapped_concept_count']} 条知识归属待核对，单列显示。")
         words = self.query.text().casefold().split()
-        matches = lambda text: all(w in text.casefold() for w in words)
-        def section_match(section):
-            texts = [section['title'], section['chapter_title']]
-            texts += [r['title']+' '+r['statement'] for r in self._snapshot['concepts'] if r['section_key']==section['section_key']]
-            texts += [r['label']+' '+r['description'] for r in self._snapshot['assets'] if r['section_key']==section['section_key']]
-            texts += [r['title']+' '+r['summary']+' '+r['classroom_check']
-                      for r in self._snapshot.get('reading_notes', []) if r['section_key']==section['section_key']]
-            return matches(' '.join(texts))
+        def matches(text):
+            return all(word in text for word in words)
         with QSignalBlocker(self.tree):
             self.tree.clear()
             chapters = {}
             leaves = []
             for section in self._snapshot['sections']:
-                if section['volume_id'] != volume_id or not section_match(section):
+                if (section["volume_id"] != volume_id
+                        or not matches(self._search_text[section["section_key"]])):
                     continue
                 parent = chapters.get(section['chapter_id'])
                 if parent is None:
@@ -690,12 +742,7 @@ class TextbookBookshelfPage(QWidget):
                 if node['volume_id'] != volume_id:
                     continue
                 node_key = node['supplement_node_key']
-                texts = [node['title'], node.get('chapter_title') or '', '补充栏目']
-                texts += [r['title']+' '+r['statement'] for r in self._snapshot['concepts']
-                          if r.get('resolved_supplement_node_key') == node_key]
-                texts += [r['label']+' '+r['description'] for r in self._snapshot['assets']
-                          if r.get('resolved_supplement_node_key') == node_key]
-                if not matches(' '.join(texts)):
+                if not matches(self._search_text[node_key]):
                     continue
                 if node['chapter_id'] is None:
                     if book_supplements is None:
@@ -720,13 +767,13 @@ class TextbookBookshelfPage(QWidget):
                 parent.addChildren(sorted(children, key=lambda item:item.data(0, Qt.ItemDataRole.UserRole + 1)))
             supplements = [r for r in self._snapshot['assets'] if r['volume_id']==volume_id
                            and r['section_key'] is None and r.get('resolved_supplement_node_key') is None]
-            if supplements and matches('复习 探究 附录 '+' '.join(r['label']+' '+r['description'] for r in supplements)):
+            if supplements and matches(('复习 探究 附录 '+' '.join(r['label']+' '+r['description'] for r in supplements)).casefold()):
                 leaf = QTreeWidgetItem(['复习、探究与附录'])
                 leaf.setData(0, Qt.ItemDataRole.UserRole, '@supplement')
                 self.tree.addTopLevelItem(leaf);leaves.append(leaf)
             unknown = [r for r in self._snapshot['concepts'] if r['volume_id']==volume_id
                        and r['section_key'] is None and r.get('resolved_supplement_node_key') is None]
-            if unknown and matches('待归章节 '+' '.join(r['title']+' '+r['statement'] for r in unknown)):
+            if unknown and matches(('待归章节 '+' '.join(r['title']+' '+r['statement'] for r in unknown)).casefold()):
                 leaf = QTreeWidgetItem(['待归入章节的知识'])
                 leaf.setData(0, Qt.ItemDataRole.UserRole, '@unmapped')
                 self.tree.addTopLevelItem(leaf);leaves.append(leaf)
@@ -1563,7 +1610,7 @@ class TextbookBookshelfPage(QWidget):
                 self.splitter.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
                 self.splitter.setSizes(self._directory_sizes.get(self.splitter.orientation(),
                     [150,380] if narrow else [260,700]))
-            self.header_row.setDirection(QBoxLayout.Direction.LeftToRight)
+            self.header_row.setDirection(QBoxLayout.Direction.TopToBottom if self.width() < 390 else QBoxLayout.Direction.LeftToRight)
             self.refresh_button.setText('刷新' if narrow else '刷新教材')
             self.import_button.setText('导入PDF…' if narrow else '导入教材PDF…')
             self.actions.setDirection(QBoxLayout.Direction.TopToBottom if event.size().width()<720 else QBoxLayout.Direction.LeftToRight)

@@ -285,6 +285,11 @@ class TextbookSourceDialog(QDialog):
         if self._closed:
             return
         def read():
+            if self.reading_mode == "section" and "index_id" in self.concept:
+                return self.facade.textbook_index_source(
+                    self.concept["index_id"], self.concept["revision"],
+                    selected_file=self.concept.get("selected_file"),
+                )
             if self.reading_mode == 'concept_card':
                 from ..desktop_textbook_concept_cards import checked_concept
                 row,_raw,source=checked_concept(self.facade.paths.workspace_root,self.concept,read_source=True)
@@ -359,6 +364,13 @@ class TextbookSourceDialog(QDialog):
                 + "\n整页定位，尚未裁切。当前窗口不提供摘录或选材。"
             )
         elif self.reading_mode == "section":
+            if "index_id" in self.concept and (
+                source.get("entry_origin") != "textbook_reference_index"
+                or source.get("index_id") != self.concept["index_id"]
+                or source.get("revision") != self.concept["revision"]
+            ):
+                self._failed("五册索引版本已变化，请刷新后重新选择。")
+                return
             if (source.get("reading_mode") != "section"
                     or "section_key" in self.concept and (
                         source.get("entry_origin") != "textbook_bookshelf"
@@ -375,6 +387,8 @@ class TextbookSourceDialog(QDialog):
             title = source["section_number"] + " " + source["section_title"]
             self.heading.setText("阅读本节 · " + source["volume_title"] + " · " + title + "\n" + scope)
             selected_context = (
+                "\n五册速查 · 已核对本地原书版本，页码对应此版本。"
+                if source.get("entry_origin") == "textbook_reference_index" else
                 "\n可切换旁边的知识与素材页签；勾选知识后再预览备课参考。"
                 if source.get("entry_origin") == "textbook_bookshelf" else
                 "\n所选知识点：" + source["title"]

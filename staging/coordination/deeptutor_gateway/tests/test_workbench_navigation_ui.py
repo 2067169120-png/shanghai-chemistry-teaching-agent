@@ -1,0 +1,140 @@
+"""Real native routes on temporary profiles. No network or teacher originals."""
+
+from types import SimpleNamespace
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from test_desktop_library_ui import _ManualBridge
+from test_desktop_studio_ui import settle, window as window
+from test_textbook_reference_index import bound_example as bound_example, local_index as local_index
+
+from integrations.deeptutor_shchem_v1.desktop_state import DesktopStateStore
+from integrations.deeptutor_shchem_v1.desktop_workbench.independent_paper_workspace import IndependentPaperWorkspace
+from integrations.deeptutor_shchem_v1.desktop_workbench.question_explorer_page import QuestionExplorerPage
+from integrations.deeptutor_shchem_v1.desktop_workbench.studio_navigation import CommandPalette
+from integrations.deeptutor_shchem_v1.desktop_workbench.textbook_index_panel import TextbookIndexPanel
+
+
+@pytest.fixture
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.mark.parametrize("route", ["textbooks", "paper", "classroom"])
+def test_real_desk_shortcuts_open_requested_page_without_starting_models(window, route):
+    win, app = window
+    win.home_page.quick_buttons[route].click()
+    settle(app, lambda: not getattr(win.pages[route], "_loading", False))
+    assert win.stack.currentWidget() is win.pages[route]
+    if route == "textbooks":
+        panel = win.textbook_page._index_panel
+        assert panel.isVisible() and panel.table.rowCount() == 78
+        panel.query.setText("溶度积")
+        assert panel.table.rowCount() == 2
+        assert "75" in panel.detail.text() and "82" in panel.detail.text()
+    elif route == "paper":
+        win.paper_page.choose_button.click()
+        assert win.stack.currentWidget() is win.library_page
+
+
+def test_home_search_runs_only_the_requested_personal_sources_and_keeps_preferences(window, monkeypatch):
+    win, app = window
+    query = "平衡 常数"
+    calls = []
+    original = win.facade.search_unified_questions
+
+    def search(**kwargs):
+        calls.append((kwargs["query"], tuple(kwargs["lanes"])))
+        return original(**kwargs)
+
+    monkeypatch.setattr(win.facade, "search_unified_questions", search)
+    win.facade.state_store.save_question_preferences(lane="word_native", sources=["word_native"], knowledge_mode="all")
+    saved = win.facade.state_store.snapshot()["question_explorer"]
+    page = win.library_page
+    win.home_page.question_query.setText("  " + query + "  ")
+    QTest.keyClick(win.home_page.question_query, Qt.Key.Key_Return)
+    settle(app, lambda: not page._loading)
+    assert win.stack.currentWidget() is page
+    assert page.scope.currentData() == "unified"
+    assert page.query.text() == query
+    assert calls == [(query, ("word_native", "visual_native"))]
+    assert win.facade.state_store.snapshot()["question_explorer"] == saved
+    assert not page.cards and not page._loading
+    assert page._unified_version is not None
+
+
+def test_unified_preference_survives_reopen_without_storing_terms(app, tmp_path):
+    facade = SimpleNamespace(state_store=DesktopStateStore(tmp_path), basket=lambda: [])
+    first = QuestionExplorerPage(facade, _ManualBridge())
+    first.scope.setCurrentIndex(first.scope.findData("unified"))
+    first.source_checks["master"].setChecked(False)
+    first.knowledge_mode.setCurrentIndex(first.knowledge_mode.findData("all"))
+    first.query.setText("never persist this text")
+    second = QuestionExplorerPage(facade, _ManualBridge())
+    assert second.scope.currentData() == "unified" and second.advanced_button.isHidden()
+    assert second.selected_sources() == first.selected_sources()
+    assert second.knowledge_mode.currentData() == "all" and not second.query.text()
+    assert "never persist" not in facade.state_store.path.read_text(encoding="utf-8")
+    first.close()
+    second.close()
+
+
+def test_palette_full_width_search_arrow_key_and_empty_selection(app):
+    dialog = CommandPalette()
+    dialog.show()
+    dialog.query.setText("ＥＸＣＥＬ")
+    assert dialog.results.count() == 1
+    assert dialog.results.currentItem().data(Qt.ItemDataRole.UserRole) == "exam-analysis"
+    dialog.query.clear()
+    QTest.keyClick(dialog.query, Qt.Key.Key_Down)
+    assert dialog.results.currentRow() == 1
+    QTest.keyClick(dialog.query, Qt.Key.Key_Up)
+    assert dialog.results.currentRow() == 0
+    dialog.query.setText("not-a-teaching-command")
+    dialog.choose()
+    assert dialog.command is None and "未找到" in dialog.status.text()
+    dialog.reject()
+
+
+def test_basket_failure_disables_new_paper_but_recovery_reenables_it(app):
+    facade = SimpleNamespace(basket=lambda: [{"key": "synthetic"}],
+                             independent_paper_library=lambda: SimpleNamespace(list=lambda: []))
+    page = IndependentPaperWorkspace(facade, _ManualBridge())
+    assert page.new_button.isEnabled()
+
+    def unavailable():
+        raise OSError()
+
+    facade.basket = unavailable
+    page.update_basket_count()
+    assert not page.new_button.isEnabled() and "待核对" in page.scope_label.text()
+    facade.basket = lambda: [{"key": "synthetic"}]
+    page.update_basket_count()
+    assert page.new_button.isEnabled() and "1 项" in page.scope_label.text()
+    page.close()
+
+
+def test_reference_opens_verified_synthetic_pdf_at_the_right_page_and_releases_it(app, bound_example):
+    idx, pdf = bound_example
+    bridge = _ManualBridge()
+    facade = SimpleNamespace(textbook_index_source=idx.read)
+    panel = TextbookIndexPanel(facade, bridge)
+    panel.set_index(idx)
+    panel.query.setText("溶度积")
+    panel.open_reference(str(pdf))
+    app.processEvents()
+    dialog = panel._dialog
+    bridge.succeed(bridge.pending.pop(), run=True)
+    app.processEvents()
+    assert dialog.document.pageCount() == 130
+    assert dialog.pages.currentData() == 82
+    assert dialog.view.pageNavigator().currentPage() == 81
+    assert "印刷第75页" in dialog.pages.currentText()
+    dialog.reject()
+    assert not dialog.buffer.isOpen() and panel._dialog is None
+    panel.query.setText("no hit")
+    assert panel.selected() is None and not panel.open_button.isEnabled()
+    panel.close()
