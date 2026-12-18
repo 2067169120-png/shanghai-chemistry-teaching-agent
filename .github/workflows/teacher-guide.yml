@@ -1,9 +1,9 @@
 name: Teacher manual and native help checks
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "master"]
   pull_request:
-    branches: ["feature/lesson-source-0.1.101", "main"]
+    branches: ["feature/lesson-source-0.1.101", "main", "master"]
 permissions:
   contents: read
 concurrency:

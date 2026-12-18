@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, QRect, Qt, qVersion
-from integrations.deeptutor_shchem_v1.desktop_facade import DesktopWorkbenchFacade
+from integrations.deeptutor_shchem_v1.desktop_paper_history import BASKET_HISTORY_ID
 from integrations.deeptutor_shchem_v1.desktop_state import DesktopStateStore
 from integrations.deeptutor_shchem_v1.desktop_workbench.app import create_application
 from integrations.deeptutor_shchem_v1.desktop_workbench.explorer_basket import ExplorerBasketDialog
@@ -130,8 +130,10 @@ def main():
             store.add_many_to_basket(original)
             store.save_draft("independent-paper", {"section_order": ["draft-own-order"], "teacher_note": "独立草稿"})
             original_drafts = deepcopy(store.snapshot()["drafts"])
-            facade = SimpleNamespace(_state=store)
-            facade.open_basket_session = lambda: DesktopWorkbenchFacade.open_basket_session(facade)
+            # These generated rows have no source archives. Use the real
+            # durable store directly; test_persistent_paper_history exercises
+            # the facade with verified, reopenable source fixtures.
+            facade = SimpleNamespace(open_basket_session=store.open_basket_session)
             dialog = ExplorerBasketDialog(facade)
             dialog.resize(width, height)
             dialog.show()
@@ -147,7 +149,8 @@ def main():
                 assert store.basket() == original and dialog.list.currentRow() == 1
                 assert events == [2, 3]
             elif scenario == "empty":
-                while dialog.list.count():
+                for _ in original:
+                    assert dialog.remove.isEnabled()
                     dialog.remove.click()
                 assert store.basket() == [] and dialog.undo_button.isEnabled()
             elif scenario == "move":
@@ -190,15 +193,22 @@ def main():
                 "reachable_controls": controls, "checks": checks,
             })
             store.read_error = False
-            assert store.snapshot()["drafts"] == original_drafts
+            drafts = store.snapshot()["drafts"]
+            assert {k: v for k, v in drafts.items() if k != BASKET_HISTORY_ID} == original_drafts
             dialog.close()
             assert dialog._session.undo_count == 0
+            if scenario in {"move", "remove", "restore", "empty"}:
+                reopened = DesktopStateStore(store.root).open_basket_session()
+                reopened.read()
+                assert reopened.undo_count == {"move": 1, "remove": 1, "empty": 3, "restore": 0}[scenario]
+                assert reopened.redo_count == (1 if scenario == "restore" else 0)
+                reopened.close()
             dialog.deleteLater()
             settle(app)
     manifest["checks"] = {"exact_restoration": True, "selection_restored": True,
         "conflict_not_overwritten": True, "read_error_not_empty": True,
         "write_error_not_success": True, "drafts_untouched": True,
-        "history_discarded_on_close": True, "short_windows_actual_size": True,
+        "session_released_on_close": True, "history_reloaded_on_reopen": True, "short_windows_actual_size": True,
         "footer_and_controls_verified": True}
     (output / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"images": len(manifest["images"]), "checks": manifest["checks"]}, ensure_ascii=False))

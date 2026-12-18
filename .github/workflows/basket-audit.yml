@@ -6,9 +6,9 @@ on:
         required: true
         type: string
   push:
-    branches: ["feature/lesson-source-0.1.101", "main"]
+    branches: ["feature/lesson-source-0.1.101", "main", "master"]
   pull_request:
-    branches: ["feature/lesson-source-0.1.101", "main"]
+    branches: ["feature/lesson-source-0.1.101", "main", "master"]
 permissions:
   contents: read
 concurrency:
@@ -77,6 +77,7 @@ jobs:
               'test_teaching_closure.py', 'test_work_batches.py',
               'test_desktop_state_corruption.py', 'test_explorer_basket_recovery_ui.py',
               'test_desktop_basket_undo.py', 'test_explorer_basket_undo_ui.py',
+              'test_persistent_paper_history.py',
               'test_mixed_basket_entrypoints.py',
               'test_mixed_paper_draft_undo.py', 'test_mixed_paper_draft_undo_ui.py',
               'test_desktop_mixed_paper_ui.py',

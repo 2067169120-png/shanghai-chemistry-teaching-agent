@@ -1,9 +1,9 @@
 name: Score revisions and downstream evidence checks
 on:
   pull_request:
-    branches: ["feature/lesson-source-0.1.101", "main"]
+    branches: ["feature/lesson-source-0.1.101", "main", "master"]
   push:
-    branches: ["feature/lesson-source-0.1.101", "main"]
+    branches: ["feature/lesson-source-0.1.101", "main", "master"]
     paths: ["integrations/**", "runtime/deeptutor_shchem/exam_revision_ci.py", "staging/coordination/deeptutor_gateway/tests/**", ".github/workflows/exam-revision.yml"]
 permissions:
   contents: read

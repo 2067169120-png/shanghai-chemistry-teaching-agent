@@ -1,9 +1,9 @@
 name: Desktop integration
 on:
   push:
-    branches: ["integration/desktop-closure-20260914"]
+    branches: ["integration/desktop-closure-20260914", "master"]
   pull_request:
-    branches: ["feature/source-repairs-and-workbench", "main"]
+    branches: ["feature/source-repairs-and-workbench", "main", "master"]
 permissions:
   contents: read
 concurrency:
@@ -22,6 +22,21 @@ jobs:
           python-version: "3.12"
       - name: Install desktop and test dependencies
         run: python -m pip install -r requirements-dev.txt "PySide6==6.11.2"
+      - name: Verify shared state, filters, textbook metadata and desktop domains
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: >-
+          python -m pytest -q
+          knowledge/textbook/20261016-uploaded/test_textbook_tools.py
+          staging/coordination/deeptutor_gateway/tests/test_desktop_api_domains.py
+          staging/coordination/deeptutor_gateway/tests/test_shared_json_codec.py
+          staging/coordination/deeptutor_gateway/tests/test_search_continuation.py
+          staging/coordination/deeptutor_gateway/tests/test_unified_question_search.py
+          staging/coordination/deeptutor_gateway/tests/test_word_search_batches.py
+          staging/coordination/deeptutor_gateway/tests/test_workbench_persistence.py
+          staging/coordination/deeptutor_gateway/tests/test_textbook_reference_index.py
+          staging/coordination/deeptutor_gateway/tests/test_workbench_navigation_ui.py
+          --junitxml=desktop-qa/workbench-regression.xml
       - name: Check Python syntax
         run: python -m compileall -q integrations
       - name: Run desktop regression tests

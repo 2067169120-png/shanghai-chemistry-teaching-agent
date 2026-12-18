@@ -1,9 +1,9 @@
 name: Home dashboard and local import continuation
 on:
   pull_request:
-    branches: ["main"]
+    branches: ["main", "master"]
   push:
-    branches: ["main"]
+    branches: ["main", "master"]
 permissions:
   contents: read
 concurrency:

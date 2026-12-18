@@ -7,7 +7,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[4]
 BRANCH = 'feature/lesson-source-0.1.101'
-CHECKED_BRANCHES = (BRANCH, 'main')
+CHECKED_BRANCHES = (BRANCH, 'main', 'master')
 WORKFLOWS = ROOT / '.github/workflows'
 
 
@@ -73,7 +73,7 @@ def test_all_active_maintenance_and_main_workflows_are_read_only(branch):
 def test_main_push_and_pull_requests_run_current_maintenance_checks(name):
     workflow = load(name)
     for event in ('push', 'pull_request'):
-        assert 'main' in workflow['on'][event]['branches']
+        assert {'main', 'master'}.issubset(workflow['on'][event]['branches'])
     assert_read_only(workflow)
 
 

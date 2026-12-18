@@ -164,6 +164,9 @@ def test_failed_task_submission_keeps_import_success(qt_app, monkeypatch):
 
 def test_facade_annotation_forwards_only_the_explicit_batch():
     facade = object.__new__(DesktopWorkbenchFacade)
+    # This routing-only facade has no profile directory. Supply a fixed cache
+    # generation, just as the real facade does for an already opened service.
+    facade.desktop_cache_epoch = lambda scope: {"word": "fixture-1"}[scope]
     seen = []
     class Service:
         def annotate_imported_batch(self, batch_id):
