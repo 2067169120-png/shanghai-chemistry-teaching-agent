@@ -34,7 +34,7 @@ class StudioPreparationPage(PreparationPage):
         self.workspace = PreparationWorkspace(self)
         from PySide6.QtWidgets import QPushButton
         self.lesson_design_button = QPushButton("教学设计")
-        self.lesson_design_button.setObjectName("QuietButton")
+        self.lesson_design_button.setObjectName("PrimaryAction")
         self.lesson_design_button.setToolTip("编辑目标、活动和评价，本地生成同源教案/PPT/学习单。")
         self.lesson_design_button.clicked.connect(self.open_lesson_design)
         self.personal_template_button = QPushButton("我的模板…")
@@ -55,6 +55,7 @@ class StudioPreparationPage(PreparationPage):
         self._material_position_epoch = 0
         self._source_material_insertion = None
         self.material_insertion_bar = QWidget(self)
+        self.material_insertion_bar.setObjectName("InsertionBar")
         insertion = WrappingControlLayout(self.material_insertion_bar)
         insertion.setContentsMargins(16, 0, 16, 6)
         position_group = QWidget(self.material_insertion_bar)
@@ -75,7 +76,8 @@ class StudioPreparationPage(PreparationPage):
         target_layout.addWidget(QLabel('目标素材'))
         self.material_insertion_target = MaterialInsertionTarget(self)
         self.material_insertion_target.setAccessibleName('新批素材之前或之后的目标素材')
-        self.material_insertion_target.setMinimumWidth(180)
+        self.material_insertion_target.setPlaceholderText("加入素材后可选插入位置")
+        self.material_insertion_target.setMinimumWidth(140)
         self.material_insertion_target.setMinimumContentsLength(12)
         self.material_insertion_target.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         target_layout.addWidget(self.material_insertion_target, 1)

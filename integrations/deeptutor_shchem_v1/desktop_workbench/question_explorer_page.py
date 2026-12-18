@@ -83,6 +83,7 @@ class QuestionCard(CardFrame):
 
 class QuestionExplorerPage(QWidget):
     basket_changed = Signal(int)
+    import_requested = Signal()
     preparation_image_requested = Signal(dict)
     preparation_reference_requested = Signal(object)
     word_reference_requested = Signal(dict)
@@ -126,6 +127,10 @@ class QuestionExplorerPage(QWidget):
         self.cards = []
         self._closed = False
         self._adding = set()
+        self._basket_tasks = {}
+        cancellation = getattr(tasks, "task_cancelled", None)
+        if hasattr(cancellation, "connect"):
+            cancellation.connect(self._cancelled_task)
         self._handout_materials_dialog = None
         self._handout_materials_source = None
         self._search_timer = QTimer(self)
@@ -164,6 +169,15 @@ class QuestionExplorerPage(QWidget):
                             ("个人图片题库", "visual_native")):
             self.scope.addItem(label, lane)
         self.scope.addItem("跨来源统一检索", "unified")
+        # A public checkout has a personal library, with no separate formal
+        # corpus. Avoid a failing formal read before a teacher can import files.
+        paths = getattr(facade, "paths", None)
+        self._personal_only = bool(
+            getattr(paths, "uses_personal_library", False)
+            and not (paths.shchem_root / "kb").is_dir()
+        )
+        if self._personal_only:
+            self.scope.setCurrentIndex(self.scope.findData("word_native"))
         saved_search = {}
         try:
             saved_search = facade.state_store.snapshot().get("question_explorer", {})
@@ -196,6 +210,8 @@ class QuestionExplorerPage(QWidget):
         self.knowledge_mode = QComboBox()
         self.knowledge_mode.addItem("知识点满足任意一个", "any")
         self.knowledge_mode.addItem("知识点全部满足", "all")
+        if saved_search.get("knowledge_mode") == "all":
+            self.knowledge_mode.setCurrentIndex(self.knowledge_mode.findData("all"))
         self.knowledge_mode.setAccessibleName("统一知识点匹配方式")
         self.knowledge_mode.currentIndexChanged.connect(self.unified_sources_changed)
         source_layout.addWidget(self.knowledge_mode)
@@ -313,6 +329,7 @@ class QuestionExplorerPage(QWidget):
         self.refresh_basket()
         self.advanced_button.setText("题图与标签管理" if self.scope.currentData() == "visual_native" else "Word原文与标签管理")
         self.word_composition_button.setVisible(self.scope.currentData() == "word_native")
+        self.advanced_button.setVisible(self.scope.currentData() != "unified")
 
     def showEvent(self, event):
         self._check_maintenance_epoch()
@@ -444,12 +461,40 @@ class QuestionExplorerPage(QWidget):
             layout.addWidget(button)
         return row
 
+    def _cancelled_task(self, task_id, *_):
+        if self._closed:
+            return
+        identity = self._basket_tasks.pop(task_id, None)
+        if identity is not None:
+            self._adding.discard(identity)
+            self.refresh_basket()
+        if task_id == self._search_task and self._loading:
+            self._loading = False
+            self._search_task = None
+            self.result_summary.setText("已停止筛选，可修改条件后重新搜索。")
+
+    def search_from_home(self, query):
+        """A desk search is temporary. Do not rewrite saved practice conditions."""
+        if self._closed:
+            return
+        if not self._started:
+            self._started = True
+            self.load_curriculum()
+        sources = ("word_native", "visual_native") if self._personal_only else UNIFIED_SOURCES
+        self.apply_unified_handoff({"sources": sources, "query": query})
+        self._practice_context = self.practice_context = None
+        if hasattr(self, "exam_context"):
+            self.exam_context.hide()
+        self.search()
+        self.query.setFocus()
+
     def selected_sources(self):
         return tuple(lane for lane in UNIFIED_SOURCES if self.source_checks[lane].isChecked())
 
     def unified_sources_changed(self, *_):
         if self.scope.currentData() != "unified":
             return
+        self._save_search_preferences()
         self._base_facets = {}
         self._unified_conditions_changed()
         self._render_tree()
@@ -541,15 +586,25 @@ class QuestionExplorerPage(QWidget):
         self.next.setEnabled(False)
         self.result_summary.setText("来源或缓存版本已改变 · 请重新检索；当前条件、复练任务与题篮保留")
 
+    def _save_search_preferences(self):
+        lane = self.scope.currentData()
+        if self._practice_context is not None:
+            return
+        try:
+            preferences = {"lane": lane, "sources": list(self.selected_sources()),
+                           "knowledge_mode": self.knowledge_mode.currentData()}
+            store = self.facade.state_store
+            save = getattr(store, "save_question_preferences", None)
+            if callable(save):
+                save(**preferences)
+            else:
+                store._update(lambda state: state.update(question_explorer=preferences))
+        except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
+            self.scope.setToolTip("来源选择未能保存；当前找题仍可继续。")
+
     def scope_changed(self, *_):
         lane = self.scope.currentData()
-        try:
-            def save(state):
-                state["question_explorer"] = {"lane": lane,
-                    **({"sources": list(self.selected_sources())} if lane == "unified" else {})}
-            self.facade.state_store._update(save)
-        except (AttributeError, TypeError, ValueError, RuntimeError):
-            self.scope.setToolTip("来源选择未能保存；当前找题仍可继续。")
+        self._save_search_preferences()
         self.filters, self.curriculum, self._base_facets = {}, {}, {}
         self._unified_version = None
         self._page, self._cursors = 0, [None]
@@ -593,7 +648,7 @@ class QuestionExplorerPage(QWidget):
 
     def load_curriculum(self):
         loader = getattr(self.facade, "curriculum_catalog", None)
-        if callable(loader):
+        if callable(loader) and not self._personal_only:
             self.tasks.submit("读取选题教材菜单", loader,
                               on_success=self.curriculum_loaded, on_failure=lambda _: None)
 
@@ -645,7 +700,10 @@ class QuestionExplorerPage(QWidget):
                 value["performance"] = {"catalog_and_query_ms": round((perf_counter() - read_started) * 1000, 2)}
                 return value, None
             if lane in PERSONAL_LANES:
-                loader = getattr(self.facade, "word_question_listing", self.facade.word_question_catalog) if lane == "word_native" else self.facade.personal_visual_questions
+                if lane == "word_native":
+                    loader = getattr(self.facade, "word_question_listing", None) or self.facade.word_question_catalog
+                else:
+                    loader = self.facade.personal_visual_questions
                 index, metrics = session.get(loader, cancelled=cancelled)
                 value = index.search(selection, query, page, self.PAGE_SIZE, cancelled=cancelled)
                 value["performance"].update(metrics)
@@ -707,6 +765,45 @@ class QuestionExplorerPage(QWidget):
         self.list_layout.addWidget(self._personal_source_links())
         self.list_layout.addStretch(1)
 
+    def _empty_results(self, result):
+        from .studio_navigation import studio_icon
+        panel = CardFrame()
+        panel.setObjectName("StartPanel")
+        body = QVBoxLayout(panel)
+        body.setContentsMargins(20, 22, 20, 22)
+        body.setSpacing(12)
+        icon = text_label("")
+        icon.setPixmap(studio_icon("library", 44, tile="#E2F5F1").pixmap(44, 44))
+        body.addWidget(icon)
+        filtered = bool(self.query.text().strip() or any(self.filters.values()) or self.curriculum)
+        unified = self.scope.currentData() == "unified"
+        if unified and not self.selected_sources():
+            title, detail = "请选择资料来源", "在标签筛选中勾选要一起检索的题库。"
+        elif result.get("incomplete"):
+            title, detail = "部分来源还不能检索", "已能读取的来源没有匹配项。请查看下方说明，或切换资料来源。"
+        elif filtered:
+            title, detail = "没有符合条件的题目", "可缩短关键词或清空筛选条件。题目答案不参与匹配。"
+        elif self.scope.currentData() in PERSONAL_LANES or unified:
+            title, detail = "从自己的资料开始选题", "导入讲义、试卷或图片。核对预览并保存后，即可在对应题库中查找。"
+        else:
+            title, detail = "当前来源暂无题目", "可以切换已导入的 Word 或图片题库，也可以重新读取目录。"
+        body.addWidget(text_label(title, "StartTitle"))
+        body.addWidget(text_label(detail, "MutedLabel"))
+        if filtered:
+            clear = QPushButton("清空筛选条件")
+            clear.setObjectName("QuietButton")
+            clear.clicked.connect(self.clear_filters)
+            body.addWidget(clear, 0, Qt.AlignmentFlag.AlignLeft)
+        if not filtered and not result.get("incomplete") and (not unified or self.selected_sources()):
+            add = QPushButton("导入资料")
+            add.setObjectName("PrimaryAction")
+            add.setAccessibleName("打开资料导入预览")
+            add.clicked.connect(self.import_requested.emit)
+            body.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
+        self.list_layout.addWidget(panel)
+        if not unified:
+            self.list_layout.addWidget(self._personal_source_links())
+
     def _apply(self, result):
         self._loading = False
         self._unified_version = result.get("version_vector")
@@ -750,8 +847,7 @@ class QuestionExplorerPage(QWidget):
             self.cards.append(card)
             self.list_layout.addWidget(card)
         if not self.cards:
-            self.list_layout.addWidget(text_label("当前来源没有符合条件的题目\n可清空条件；刚导入资料后请重新读取，或切换到对应的个人题库。", "CardTitle"))
-            self.list_layout.addWidget(self._personal_source_links())
+            self._empty_results(result)
         if result["warnings"]:
             self.list_layout.addWidget(text_label("\n".join(result["warnings"]), "MutedLabel"))
         if self.scope.currentData() == "unified":
@@ -1093,17 +1189,27 @@ class QuestionExplorerPage(QWidget):
                 with publication_guard():
                     return self.facade.add_theme_to_basket(row)
             return self.facade.add_theme_to_basket(row)
-        def done(count):
+        task_id = None
+        def release():
             self._adding.discard(identity)
+            self._basket_tasks.pop(task_id, None)
+
+        def done(count):
+            release()
             if not self._closed:
                 self.refresh_basket()
                 self.basket_changed.emit(count)
         def failed(message):
-            self._adding.discard(identity)
+            release()
             if not self._closed:
                 self.result_summary.setText(str(message))
                 self.refresh_basket()
-        self.tasks.submit("加入统一选题篮", run, on_success=done, on_failure=failed)
+        try:
+            task_id = self.tasks.submit("加入统一选题篮", run, on_success=done, on_failure=failed)
+            if task_id and identity in self._adding:
+                self._basket_tasks[task_id] = identity
+        except RuntimeError:
+            failed("选题任务未能启动，请稍后重试。")
 
     def _basket_unavailable(self):
         self.basket_button.setText("选题篮 · 待核对")

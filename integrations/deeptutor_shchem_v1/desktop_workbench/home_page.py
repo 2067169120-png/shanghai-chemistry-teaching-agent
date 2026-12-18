@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QSignalBlocker, QTimer, Signal
+from PySide6.QtCore import Qt, QSignalBlocker, QSize, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QBoxLayout, QHeaderView,
+from PySide6.QtWidgets import (QAbstractItemView, QBoxLayout, QGridLayout, QHeaderView, QLineEdit,
     QLabel, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget)
 from ..desktop_teacher_desk import desk_snapshot
+from .studio_navigation import studio_icon
 from .components import CardFrame, CollapsibleSection, page_scroll, section_title, set_status
 
 
@@ -39,6 +40,8 @@ def _display_date(value, *, short=False):
 
 class HomePage(QWidget):
     navigate_requested = Signal(str)
+    command_requested = Signal(str)
+    search_requested = Signal(str)
     open_requested = Signal(object)
     new_requested = Signal()
     basket_requested = Signal()
@@ -61,15 +64,18 @@ class HomePage(QWidget):
         root.setSpacing(18)
         self.heading_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.heading_layout.setSpacing(16)
-        self.heading_layout.addWidget(section_title("最近备课", "从最近作品继续，或新建一份备课。"), 1)
+        self.heading_layout.addWidget(section_title("教学工作台", "从最近的备课继续，或按知识点查找题目。"), 1)
         self.action_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.refresh_button = button("刷新", self.refresh)
         self.refresh_button.setToolTip("重新读取最近作品和选题篮")
         self.new_button = button("新建备课", self.new_requested.emit, True)
+        self.new_button.setIcon(studio_icon("plus", color="#FFFFFF"))
+        self.refresh_button.setIcon(studio_icon("refresh"))
         self.action_row.addWidget(self.refresh_button)
         self.action_row.addWidget(self.new_button)
         self.heading_layout.addLayout(self.action_row)
         root.addLayout(self.heading_layout)
+        self._build_shortcuts(root)
         self.editing_strip = CardFrame()
         self.editing_strip.setObjectName("DeskEditing")
         self.editing_layout = edit = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.editing_strip)
@@ -91,7 +97,7 @@ class HomePage(QWidget):
         self.work_heading = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.work_heading.setContentsMargins(18, 16, 18, 14)
         self.work_heading.setSpacing(6)
-        self.work_heading.addWidget(label("当前作品", "CardTitle"), 1)
+        self.work_heading.addWidget(label("最近备课", "CardTitle"), 1)
         self.recent = label("正在读取…", "DeskMeta")
         self.work_heading.addWidget(self.recent)
         lay.addLayout(self.work_heading)
@@ -126,11 +132,14 @@ class HomePage(QWidget):
         lay.addWidget(self.table)
         self.empty_state = QWidget()
         empty_layout = QVBoxLayout(self.empty_state)
-        empty_layout.setContentsMargins(24, 26, 24, 28)
+        empty_layout.setContentsMargins(16, 20, 16, 20)
+        self.empty_symbol = QLabel()
+        self.empty_symbol.setPixmap(studio_icon("draft", 52, tile="#E6F5F2").pixmap(52, 52))
+        empty_layout.addWidget(self.empty_symbol, 0, Qt.AlignmentFlag.AlignHCenter)
         empty_layout.setSpacing(12)
         self.empty_title = label("正在读取最近作品…", "DeskEmptyTitle")
         self.empty = label("保存过的当前作品会显示在这里。")
-        self.empty_start_button = button("新建一份备课", self.new_requested.emit)
+        self.empty_start_button = button("从空白教案开始", self.new_requested.emit)
         for value in (self.empty_title, self.empty):
             value.setAlignment(Qt.AlignmentFlag.AlignCenter)
             empty_layout.addWidget(value)
@@ -174,6 +183,8 @@ class HomePage(QWidget):
         self.select_button = button("继续选题", lambda: self.navigate_requested.emit("library"))
         self.basket_button.setEnabled(False)
         self.preview_button.setEnabled(False)
+        self.basket_button.setIcon(studio_icon("basket"))
+        self.select_button.setIcon(studio_icon("library"))
         for value in (self.basket_button, self.preview_button, self.select_button):
             basket.addWidget(value)
         self.body.addWidget(self.basket_panel, 1)
@@ -200,6 +211,60 @@ class HomePage(QWidget):
         outer.addWidget(page_scroll(content))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         QTimer.singleShot(80, self.refresh)
+
+    def _build_shortcuts(self, root):
+        search_box = CardFrame()
+        search_box.setObjectName("DeskSearch")
+        self.search_row = row = QBoxLayout(QBoxLayout.Direction.LeftToRight, search_box)
+        row.setContentsMargins(16, 14, 16, 14)
+        row.setSpacing(12)
+        row.addWidget(label("跨来源找题", "DeskSearchTitle"))
+        self.question_query = QLineEdit()
+        self.question_query.setMaxLength(160)
+        self.question_query.setClearButtonEnabled(True)
+        self.question_query.setMinimumWidth(0)
+        self.question_query.setPlaceholderText("输入知识点、题面或资料名，如“平衡常数”")
+        self.question_query.setAccessibleName("在题库中跨来源查找题目")
+        self.question_query.returnPressed.connect(self._find_questions)
+        self.find_button = button("查找题目", self._find_questions, True)
+        self.find_button.setIcon(studio_icon("search", color="#FFFFFF"))
+        row.addWidget(self.question_query, 1)
+        row.addWidget(self.find_button)
+        root.addWidget(search_box)
+
+        self.quick_layout = QGridLayout()
+        self.quick_layout.setSpacing(12)
+        self.quick_buttons = {}
+        self._quick_columns = 0
+        for key, title, detail, ink, tile in (
+            ("textbooks", "教材选材", "查找章节、研读提示与图表", "#096B62", "#DEF5EF"),
+            ("paper", "组卷与续编", "从题篮新建，或打开已保存的试卷", "#345FA2", "#E4EEFD"),
+            ("exam-analysis", "成绩分析", "导入成绩表，查看逐题表现与复练建议", "#9A5918", "#FCEDD9"),
+            ("classroom", "课堂工具", "打开计时、点名、分组与动态演示", "#6F50A2", "#F0E9FA"),
+        ):
+            action = button(title, lambda _checked=False, command=key: self.command_requested.emit(command))
+            action.setObjectName("LaunchAction")
+            action.setIcon(studio_icon(key, 36, color=ink, tile=tile))
+            action.setIconSize(QSize(36, 36))
+            action.setToolTip(detail)
+            action.setAccessibleDescription(detail)
+            action.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            self.quick_buttons[key] = action
+        self._arrange_shortcuts(4)
+        root.addLayout(self.quick_layout)
+
+    def _arrange_shortcuts(self, columns):
+        if columns == self._quick_columns:
+            return
+        self._quick_columns = columns
+        for index, widget in enumerate(self.quick_buttons.values()):
+            self.quick_layout.removeWidget(widget)
+            self.quick_layout.addWidget(widget, index // columns, index % columns)
+        for index in range(4):
+            self.quick_layout.setColumnStretch(index, int(index < columns))
+
+    def _find_questions(self):
+        self.search_requested.emit(self.question_query.text().strip())
 
     def update_editor(self, payload):
         """Called on the UI thread; show the current form, not an old saved draft."""
@@ -271,7 +336,10 @@ class HomePage(QWidget):
                            "请刷新重试，或到“全部备课”检查已保存的作品。")
         self.empty_start_button.setVisible(result["total"] is not None)
         warnings = result["warnings"]
-        self.recent.setText(f"最近 {len(self.records)} 份 · 仅当前作品" if result["total"] is not None else "最近记录暂不可用")
+        self.recent.setText(
+            f"显示 {len(self.records)} / {result['total']} 份" if result["total"]
+            else "暂无备课" if result["total"] == 0 else "最近记录暂不可用"
+        )
         rows = result["basket"]
         count = len(rows) if rows is not None else None
         self.basket_count.setText(f"已选 {count} 项" if count is not None else "题篮暂不可读")
@@ -286,6 +354,7 @@ class HomePage(QWidget):
         self.basket_remainder.setText(f"另有 {count - 2} 项 · 打开选题篮查看全部" if count and count > 2 else "")
         self.basket_remainder.setVisible(bool(count and count > 2))
         self.basket_button.setEnabled(rows is not None)
+        self.select_button.setText("去题库选题" if count == 0 else "继续选题")
         self.preview_button.setEnabled(bool(rows))
         self.status.setVisible(bool(warnings))
         set_status(self.status, "attention", "\n".join(warnings))
@@ -409,6 +478,8 @@ class HomePage(QWidget):
         direction = QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
         self.body.setDirection(direction)
         narrow = QBoxLayout.Direction.TopToBottom if width < 450 else QBoxLayout.Direction.LeftToRight
+        self._arrange_shortcuts(4 if width >= 760 else 2 if width >= 380 else 1)
+        self.search_row.setDirection(QBoxLayout.Direction.TopToBottom if width < 540 else QBoxLayout.Direction.LeftToRight)
         self.heading_layout.setDirection(narrow)
         self.action_row.setDirection(narrow)
         self.editing_layout.setDirection(narrow)

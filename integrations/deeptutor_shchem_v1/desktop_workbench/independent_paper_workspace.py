@@ -3,14 +3,16 @@ from __future__ import annotations
 from copy import deepcopy
 
 from PySide6.QtCore import Signal, QSize
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QComboBox, QPushButton
+from PySide6.QtWidgets import QBoxLayout, QComboBox, QFrame, QPushButton, QVBoxLayout, QWidget
 
 from .assembly_page import MixedPaperPanel, _label
 from .paper_composer import PaperComposerModel
+from .studio_navigation import studio_icon
 
 
 class IndependentPaperWorkspace(QWidget):
     preparation_requested = Signal(dict)
+    choose_questions_requested = Signal()
 
     def __init__(self, facade, tasks, parent=None, *, panel_type=MixedPaperPanel):
         super().__init__(parent)
@@ -20,17 +22,19 @@ class IndependentPaperWorkspace(QWidget):
         self._busy = False
         self._closed = False
         self._epoch = 0
-        self._basket_count = 0
+        self._basket_count = None
         self._versions_dialog = None
         self._reopen_notice = None
         self.setMinimumWidth(0)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(5)
+        layout.setContentsMargins(14, 12, 14, 10)
+        layout.setSpacing(9)
+        self.welcome = _label("组卷与续编", "PageTitle")
+        layout.addWidget(self.welcome)
         self.scope_label = _label("公共题篮与当前卷分别保存。", "MutedLabel")
         self.scope_label.setAccessibleName("公共题篮与独立当前卷范围")
         layout.addWidget(self.scope_label)
-        selection = QHBoxLayout()
+        self.selection = selection = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.saved_papers = QComboBox()
         self.saved_papers.setMinimumWidth(0)
         self.saved_papers.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -38,11 +42,14 @@ class IndependentPaperWorkspace(QWidget):
         self.saved_papers.setAccessibleName("选择已保存的独立卷或旧稿")
         selection.addWidget(self.saved_papers, 1)
         self.refresh_button = QPushButton("重读列表")
+        self.refresh_button.setObjectName("QuietButton")
+        self.refresh_button.setIcon(studio_icon("refresh"))
         self.refresh_button.clicked.connect(self.refresh)
         selection.addWidget(self.refresh_button)
         layout.addLayout(selection)
-        actions = QHBoxLayout()
+        self.actions = actions = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.open_button = QPushButton("继续所选卷")
+        self.open_button.setObjectName("QuietButton")
         self.new_button = QPushButton("从题篮新建")
         self.new_button.setObjectName("PrimaryAction")
         self.open_button.setAccessibleName("继续所选保存卷；旧稿会保留并另存独立卷")
@@ -51,17 +58,35 @@ class IndependentPaperWorkspace(QWidget):
         self.new_button.clicked.connect(lambda: self._create())
         actions.addWidget(self.open_button, 1)
         actions.addWidget(self.new_button, 1)
+        self.choose_button = QPushButton("去题库选题")
+        self.choose_button.setIcon(studio_icon("library"))
+        self.choose_button.setObjectName("QuietButton")
+        self.choose_button.setAccessibleName("前往题库选择题目，保留当前试卷")
+        self.choose_button.clicked.connect(self.choose_questions_requested.emit)
+        actions.addWidget(self.choose_button)
         layout.addLayout(actions)
         self.versions_button = QPushButton("查看当前卷替题版本")
         self.versions_button.setAccessibleName("读取并核验恢复当前保存卷的完整来源版本")
         self.versions_button.clicked.connect(self._open_replacement_versions)
         self.versions_button.setAutoDefault(False)
         layout.addWidget(self.versions_button)
-        self.empty = _label(
-            "选择一份保存卷继续，或从公共题篮新建。\n\n"
-            "新卷保存本次题目顺序与来源引用。之后增删、调序或清空题篮，都不会改动此卷。\n\n"
-            "旧稿继续时另存独立卷，保留旧记录；来源缺失或变化时会提示核对。", "MutedLabel")
-        layout.addWidget(self.empty, 1)
+        self.versions_button.setObjectName("QuietButton")
+        self.empty_panel = QFrame()
+        self.empty_panel.setObjectName("StartPanel")
+        intro = QVBoxLayout(self.empty_panel)
+        intro.setContentsMargins(20, 20, 20, 20)
+        intro.setSpacing(10)
+        icon = _label("")
+        icon.setFixedSize(48, 48)
+        icon.setPixmap(studio_icon("paper", 48, tile="#E4EEFD", color="#345FA2").pixmap(48, 48))
+        intro.addWidget(icon)
+        self.start_title = _label("先选题，再组卷", "StartTitle")
+        intro.addWidget(self.start_title)
+        self.empty = _label("", "MutedLabel")
+        intro.addWidget(self.empty)
+        layout.addWidget(self.empty_panel)
+        self._spacer = QWidget()
+        layout.addWidget(self._spacer, 1)
         self.status = _label("尚未打开当前卷。", "MutedLabel")
         layout.addWidget(self.status)
         self.saved_papers.currentIndexChanged.connect(self._actions)
@@ -79,11 +104,10 @@ class IndependentPaperWorkspace(QWidget):
         selected = selected or self.saved_papers.currentData()
         try:
             rows = self.library.list()
-            self._basket_count = len(self.facade.basket())
         except Exception:
             self.saved_papers.clear()
+            self.update_basket_count()
             self._message("保存卷列表暂不能读取，原记录保留；请重读列表。")
-            self._actions()
             return
         self.saved_papers.blockSignals(True)
         self.saved_papers.clear()
@@ -95,23 +119,34 @@ class IndependentPaperWorkspace(QWidget):
         if selected:
             self.saved_papers.setCurrentIndex(max(0, self.saved_papers.findData(selected)))
         self.saved_papers.blockSignals(False)
-        self._scope()
-        self._actions()
+        self.update_basket_count()
 
     def _scope(self):
+        basket = "公共题篮待核对" if self._basket_count is None else f"公共题篮 {self._basket_count} 项"
         if self._mixed_panel is None:
-            text = f"公共题篮 {self._basket_count} 项 · 尚未打开当前卷"
+            text = basket + " · 尚未打开当前卷"
+            if self._basket_count is None:
+                self.start_title.setText("暂时无法读取题篮")
+                self.empty.setText("可重读列表，或选择保存卷继续编辑。已有试卷和题篮记录保留。")
+            elif self._basket_count:
+                self.start_title.setText("可以开始组卷了")
+                self.empty.setText("点击“从题篮新建”，按当前顺序生成独立试卷。随后可调序、替题、设分，并预览学生版和教师版。")
+            else:
+                self.start_title.setText("先选题，再组卷")
+                self.empty.setText("在题库中打开题面，加入选题篮。回到这里点击“从题篮新建”，即可编辑试卷。已有试卷可从上方列表继续。")
         else:
             panel = self._mixed_panel
             current = "待核对" if panel._restore_failed else f"{len(panel.model.order)} 段"
-            text = f"公共题篮 {self._basket_count} 项 · 当前卷 {current}\n此卷独立保存，题篮变化不会增删本卷。"
+            text = f"{basket} · 当前卷 {current}\n此卷独立保存，题篮变化不会增删本卷。"
         self.scope_label.setText(text)
         self._actions()
 
     def _actions(self, *_args):
         idle = not self._busy and not self._closed
         self.open_button.setEnabled(idle and self.saved_papers.currentData() is not None)
-        self.new_button.setEnabled(idle and self._basket_count > 0)
+        self.new_button.setEnabled(idle and bool(self._basket_count))
+        self.choose_button.setEnabled(idle)
+        self.versions_button.setVisible(self._mixed_panel is not None)
         self.refresh_button.setEnabled(idle)
         self.saved_papers.setEnabled(idle)
         self.versions_button.setEnabled(idle and self._mixed_panel is not None
@@ -146,7 +181,9 @@ class IndependentPaperWorkspace(QWidget):
             panel = self.panel_type(session, self.tasks, PaperComposerModel(), self)
             self._mixed_panel = panel
             self.layout().addWidget(panel, 1)
-            self.empty.hide()
+            self.empty_panel.hide()
+            self._spacer.hide()
+            self.welcome.hide()
             self.status.hide()
             panel.load_finished.connect(lambda success: self._loaded(panel, success, preview))
             panel.scope_changed.connect(self._scope)
@@ -249,10 +286,18 @@ class IndependentPaperWorkspace(QWidget):
         # Basket navigation never reloads or rebuilds an already opened paper.
         try:
             self._basket_count = len(self.facade.basket())
-            self._scope()
         except Exception:
+            self._basket_count = None
             self._message("公共题篮暂不能读取；当前卷保留。可继续从保存卷核对来源。")
-        self._actions()
+        self._scope()
+
+    def resizeEvent(self, event):
+        narrow = event.size().width() < 450
+        self.actions.setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
+        self.selection.setDirection(QBoxLayout.Direction.TopToBottom if event.size().width() < 340
+                                    else QBoxLayout.Direction.LeftToRight)
+        self.layout().setContentsMargins(*((8, 6, 8, 6) if narrow else (18, 14, 18, 10)))
+        super().resizeEvent(event)
 
     def request_layout_preview(self):
         # This entry comes from the explicitly named public-basket preview.

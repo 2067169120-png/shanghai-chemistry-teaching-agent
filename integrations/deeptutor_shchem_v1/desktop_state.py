@@ -281,6 +281,16 @@ class DesktopStateStore:
                 value[section] = updated
                 self._write_unlocked(value, expected_token=token)
 
+    def save_question_preferences(self, *, lane: str, sources: list[str], knowledge_mode: str) -> None:
+        from .desktop_search_query import LANES
+
+        if (lane not in (*LANES, "unified") or knowledge_mode not in ("any", "all")
+                or not isinstance(sources, list) or any(source not in LANES for source in sources)):
+            raise DesktopStateError("选题来源设置无法识别。")
+        self._save_preferences("question_explorer", lane=lane,
+                               sources=[source for source in LANES if source in sources],
+                               knowledge_mode=knowledge_mode)
+
     def window_state(self) -> dict[str, str]:
         value = self.snapshot().get("window")
         return {key: item for key, item in value.items()

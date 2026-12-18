@@ -3,10 +3,10 @@ from __future__ import annotations
 from base64 import b64decode, b64encode
 import sys
 
-from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtCore import QByteArray, QSize, Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QKeySequence, QResizeEvent, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
+    QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
     QPushButton, QSizePolicy, QStackedWidget, QStatusBar, QVBoxLayout, QWidget,
 )
 
@@ -50,7 +50,8 @@ class TeacherWorkbenchWindow(QMainWindow):
         self.setWindowTitle("沪上化学智研台")
         self.setMinimumSize(360, 560)
         self.resize(1360, 920)
-        self.setStyleSheet(WORKBENCH_STYLE)
+        if QApplication.instance().styleSheet() != WORKBENCH_STYLE:
+            self.setStyleSheet(WORKBENCH_STYLE)
         root_widget = QWidget()
         root_widget.setObjectName("WindowRoot")
         root = QHBoxLayout(root_widget)
@@ -60,56 +61,65 @@ class TeacherWorkbenchWindow(QMainWindow):
         self.side_rail = QFrame()
         self.side_rail.setObjectName("SideRail")
         self.side_rail.setFixedWidth(214)
-        side = QVBoxLayout(self.side_rail)
-        side.setContentsMargins(16, 20, 16, 16)
-        side.setSpacing(4)
+        self.rail_layout = side = QVBoxLayout(self.side_rail)
+        side.setContentsMargins(14, 20, 14, 16)
+        side.setSpacing(5)
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(9)
+        self.brand_mark = QLabel()
+        self.brand_mark.setPixmap(studio_icon("brand", 35, color="#12373B", tile="#74E0C8").pixmap(35, 35))
         self.brand = QLabel("沪上化学智研台")
         self.brand.setObjectName("Brand")
         self.brand_sub = QLabel("上海高中化学 · 教师工作台")
         self.brand_sub.setObjectName("BrandSub")
-        side.addWidget(self.brand)
+        brand_row.addWidget(self.brand_mark)
+        brand_row.addWidget(self.brand, 1)
+        side.addLayout(brand_row)
         side.addWidget(self.brand_sub)
-        side.addSpacing(16)
+        side.addSpacing(9)
         self.rail_sections = []
-        section = QLabel("教学工作")
-        section.setObjectName("RailSection")
-        side.addWidget(section)
-        self.rail_sections.append(section)
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: list[QPushButton] = []
-        for index, label in enumerate(PRIMARY_NAVIGATION):
-            button = QPushButton(label)
+        self.studio_nav_buttons = {}
+        self._rail_icons = {
+            route: studio_icon(route, color=TOKENS["rail_focus"])
+            for route in (*ALL_ROUTES, "settings")
+        }
+        for index, route in enumerate(ALL_ROUTES):
+            if route in ("home", "textbooks"):
+                section = QLabel("教学工作" if route == "home" else "备课与课堂")
+                section.setObjectName("RailSection")
+                side.addWidget(section)
+                self.rail_sections.append(section)
+            title = PAGE_TITLES[route]
+            button = QPushButton(title)
             button.setObjectName("NavButton")
-            button.setIcon(studio_icon(ROUTE_ORDER[index]))
+            button.setIcon(self._rail_icons[route])
+            button.setIconSize(QSize(20, 20))
             button.setCheckable(True)
-            button.setAccessibleName(label)
+            button.setAccessibleName(title)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            button.clicked.connect(lambda _checked=False, route=ROUTE_ORDER[index]: self.navigate(route))
+            button.clicked.connect(lambda _checked=False, route=route: self.navigate(route))
             self.nav_group.addButton(button, index)
-            self.nav_buttons.append(button)
+            if route in ROUTE_ORDER:
+                self.nav_buttons.append(button)
+                button.setToolTip(f"{title}  Ctrl+{index + 1}")
+            else:
+                self.studio_nav_buttons[route] = button
+                button.setToolTip(title)
             side.addWidget(button)
         self.nav_buttons[0].setChecked(True)
-        section = QLabel("备课与课堂")
-        section.setObjectName("RailSection")
-        side.addWidget(section)
-        self.rail_sections.append(section)
-        self.studio_nav_buttons = {}
-        for index, route in enumerate(EXTRA_ROUTES, len(ROUTE_ORDER)):
-            button = QPushButton(PAGE_TITLES[route])
-            button.setObjectName("NavButton")
-            button.setIcon(studio_icon(route))
-            button.setCheckable(True)
-            button.setAccessibleName(PAGE_TITLES[route])
-            button.clicked.connect(lambda _=False, key=route: self.navigate(key))
-            self.nav_group.addButton(button, index)
-            self.studio_nav_buttons[route] = button
-            side.addWidget(button)
         side.addStretch(1)
+        divider = QFrame()
+        divider.setObjectName("RailDivider")
+        divider.setFixedHeight(1)
+        side.addWidget(divider)
+        self._rail_mode = None
         self.settings_button = QPushButton("设置")
         self.settings_button.setObjectName("SettingsButton")
-        self.settings_button.setIcon(studio_icon("settings"))
+        self.settings_button.setIcon(self._rail_icons["settings"])
         self.settings_button.setAccessibleName("设置")
         self.settings_button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.settings_button.clicked.connect(self.open_settings)
@@ -122,14 +132,16 @@ class TeacherWorkbenchWindow(QMainWindow):
         top_bar = QFrame()
         top_bar.setObjectName("TopBar")
         top_bar.setFixedHeight(64)
-        top = QHBoxLayout(top_bar)
+        self.top_layout = top = QHBoxLayout(top_bar)
         top.setContentsMargins(24, 10, 24, 10)
         self.top_title = QLabel("首页")
         self.top_title.setObjectName("TopTitle")
         top.addWidget(self.top_title)
         top.addStretch(1)
         self.command_button = QPushButton("搜索功能  Ctrl+K")
-        self.command_button.setObjectName("QuietButton")
+        self.command_button.setObjectName("TopSearch")
+        self.command_button.setIcon(studio_icon("search"))
+        self.command_button.setAccessibleName("搜索工作台功能和模板，快捷键 Ctrl+K")
         self.command_button.clicked.connect(self.open_commands)
         top.addWidget(self.command_button)
         self.help_button = QPushButton("帮助")
@@ -137,7 +149,8 @@ class TeacherWorkbenchWindow(QMainWindow):
         self.help_button.clicked.connect(self.open_help)
         top.addWidget(self.help_button)
         self.import_button = QPushButton("导入资料")
-        self.import_button.setObjectName("QuietButton")
+        self.import_button.setObjectName("PrimaryAction")
+        self.import_button.setIcon(studio_icon("import", color="#FFFFFF"))
         self.import_button.setAccessibleName("导入资料")
         self.import_button.setToolTip("导入试卷、教材、讲义或学生作答")
         self.import_button.clicked.connect(self.open_import)
@@ -166,6 +179,12 @@ class TeacherWorkbenchWindow(QMainWindow):
         work.addWidget(self.stack, 1)
         root.addWidget(work_area, 1)
         self.home_page.navigate_requested.connect(self.navigate)
+        self.home_page.command_requested.connect(self.run_command)
+        self.home_page.search_requested.connect(self.open_question_search)
+        self.library_page.import_requested.connect(self.open_import)
+        choose = getattr(self.paper_page, "choose_questions_requested", None)
+        if choose is not None:
+            choose.connect(lambda: self.navigate("library"))
         self.home_page.open_requested.connect(self.open_work_record)
         self.home_page.new_requested.connect(self.new_preparation)
         self.home_page.basket_requested.connect(self.open_home_basket)
@@ -446,7 +465,8 @@ class TeacherWorkbenchWindow(QMainWindow):
         self.top_title.setText(PAGE_TITLES.get(route, "教师工作台"))
         if route == "paper":
             self.paper_page.update_basket_count()
-        if route == "library" and not self.library_page.cards and not self.library_page._loading:
+        if (route == "library" and not self.library_page.cards and not self.library_page._loading
+                and not getattr(self.library_page, "_handoff_navigation_pending", False)):
             self.library_page.search()
         return True
 
@@ -483,21 +503,42 @@ class TeacherWorkbenchWindow(QMainWindow):
             self.preparation_page._restore_summary(record["value"])
             self.statusBar().showMessage("已打开历史状态；此操作没有调用模型。", 5000)
 
+    def open_question_search(self, query):
+        if not self._prepare_paper_navigation("library"):
+            return
+        page = self.library_page
+        page._handoff_navigation_pending = True
+        try:
+            if not self.navigate("library"):
+                return
+        finally:
+            page._handoff_navigation_pending = False
+        page.search_from_home(query)
+
     def open_commands(self) -> None:
         dialog = CommandPalette(self)
-        if dialog.exec() == dialog.DialogCode.Accepted:
-            command = dialog.command
-            if command.startswith("template:"):
-                self.open_template(command.split(":", 1)[1])
-            elif command == "exam-analysis":
-                self.student_page._open_exam_analysis()
-            elif command in self.pages:
-                self.navigate(command)
-            else:
-                {"import": self.open_import, "settings": self.open_settings,
-                 "progress": self.home_page.open_library_progress, "help": self.open_help,
-                 "environment": self.open_environment, "backup": self.open_backup}[command]()
-        dialog.deleteLater()
+        try:
+            if dialog.exec() == dialog.DialogCode.Accepted:
+                self.run_command(dialog.command)
+        finally:
+            dialog.deleteLater()
+
+    def run_command(self, command: str) -> None:
+        """One dispatch path for keyboard commands and visible desk shortcuts."""
+        if command.startswith("template:"):
+            self.open_template(command.split(":", 1)[1])
+        elif command == "exam-analysis":
+            self.student_page._open_exam_analysis()
+        elif command in self.pages:
+            self.navigate(command)
+        else:
+            actions = {
+                "import": self.open_import, "settings": self.open_settings,
+                "progress": self.home_page.open_library_progress, "help": self.open_help,
+                "environment": self.open_environment, "backup": self.open_backup,
+            }
+            if command in actions:
+                actions[command]()
 
     def open_backup(self) -> None:
         from .backup_dialog import BackupDialog
@@ -706,19 +747,31 @@ class TeacherWorkbenchWindow(QMainWindow):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         from PySide6.QtGui import QIcon
-        compact = event.size().width() < 720
-        self.side_rail.setFixedWidth(112 if compact else 214)
-        self.brand.setText("沪化" if compact else "沪上化学智研台")
-        self.brand_sub.setVisible(not compact)
-        self.settings_button.setText("设置")
-        self.top_title.setVisible(not compact)
-        self.command_button.setText("搜索" if compact else "搜索功能  Ctrl+K")
-        self.help_button.setVisible(not compact)
-        for section in self.rail_sections:
-            section.setVisible(not compact)
-        for route, button in zip(ALL_ROUTES, [*self.nav_buttons, *self.studio_nav_buttons.values()]):
-            button.setIcon(QIcon() if compact else studio_icon(route))
-            button.setStyleSheet("padding: 6px 4px; font-size: 12px; min-height: 22px;" if compact else "")
+        width, height = event.size().width(), event.size().height()
+        compact, short = width < 720, height < 735
+        mode = (compact, short, width < 980)
+        if self._rail_mode != mode:
+            self._rail_mode = mode
+            self.side_rail.setFixedWidth(94 if compact else 178 if width < 980 else 214)
+            self.rail_layout.setContentsMargins(*((8, 12, 8, 9) if compact else (14, 18, 14, 12)))
+            self.rail_layout.setSpacing(3 if short else 5)
+            self.brand.setText("沪化" if compact else "沪上化学智研台")
+            self.brand_sub.setVisible(not compact and not short)
+            self.brand_mark.setVisible(width >= 980)
+            self.top_layout.setContentsMargins(8 if compact else 22, 8, 8 if compact else 22, 8)
+            self.top_title.setVisible(not compact)
+            self.command_button.setText("搜索" if compact else "搜索功能    Ctrl+K")
+            self.command_button.setMinimumWidth(0 if compact else 180)
+            self.help_button.setVisible(not compact)
+            for section in self.rail_sections:
+                section.setVisible(not compact and not short)
+            buttons = [*self.nav_buttons, *self.studio_nav_buttons.values(), self.settings_button]
+            for route, button in zip((*ALL_ROUTES, "settings"), buttons):
+                button.setIcon(QIcon() if compact else self._rail_icons[route])
+                button.setStyleSheet(
+                    "padding: 6px 3px; font-size: 10pt; min-height: 22px;" if compact
+                    else "padding: 6px 10px; min-height: 23px;" if short else ""
+                )
         super().resizeEvent(event)
 
     def closeEvent(self, event: QCloseEvent) -> None:

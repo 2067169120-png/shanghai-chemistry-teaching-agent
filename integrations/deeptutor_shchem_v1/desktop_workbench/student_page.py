@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QProgressBar,
@@ -1085,9 +1084,12 @@ class StudentPage(QWidget):
         self.review_desk_button.setToolTip("先打开一份已有分析结果；同屏查看原页、评分点和教师修正，不调用模型。")
         self.review_desk_button.setEnabled(False)
         self.review_desk_button.clicked.connect(self._open_review_desk)
-        review_actions = QHBoxLayout()
+        self.review_actions = review_actions = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        review_actions.setContentsMargins(16, 10, 16, 4)
+        self.review_desk_button.setObjectName("QuietButton")
         review_actions.addWidget(self.review_desk_button, 1)
         self.work_batch_button = QPushButton("作业批次")
+        self.work_batch_button.setObjectName("QuietButton")
         self.work_batch_button.setAccessibleName("管理作业批次并逐人复核")
         self.work_batch_button.clicked.connect(self._open_work_batch)
         review_actions.addWidget(self.work_batch_button)
@@ -2536,6 +2538,7 @@ class StudentPage(QWidget):
             else QBoxLayout.Direction.LeftToRight
         )
         for layout in (
+            self.review_actions,
             self.identity_row,
             self.local_actions,
             self.model_row,

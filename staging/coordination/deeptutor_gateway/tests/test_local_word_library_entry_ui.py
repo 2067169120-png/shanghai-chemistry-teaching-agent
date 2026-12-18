@@ -227,6 +227,10 @@ def test_main_route_runs_real_dialog_action_on_minimal_owner(app, monkeypatch, a
     owner.library_page.scroll.verticalScrollBar().setValue(0)
     basket_counts, references, routes, dialogs = [], [], [], []
     owner.paper_page = SimpleNamespace(update_basket_count=basket_counts.append)
+    # This owner starts outside the paper workspace. Exercise the real guard
+    # used before handing a saved import to another page.
+    owner.stack = SimpleNamespace(currentWidget=lambda: owner.library_page)
+    owner._prepare_paper_navigation = lambda route: main_window.TeacherWorkbenchWindow._prepare_paper_navigation(owner, route)
     owner.preparation_page = SimpleNamespace(import_word_reference=lambda value: references.append(value) or True)
     owner.navigate = routes.append
     original_invalidate = owner.library_page.invalidate_catalogs

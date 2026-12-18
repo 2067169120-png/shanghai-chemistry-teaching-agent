@@ -1,8 +1,10 @@
 """Quick commands, native vector icons and task-oriented in-app help."""
-from PySide6.QtCore import QByteArray, Qt
+import unicodedata
+
+from PySide6.QtCore import QByteArray, QEvent, QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QDialog, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QVBoxLayout
 from ..desktop_studio import TEMPLATES
 from .components import section_title
 from .teacher_help import TeacherHelpDialog
@@ -27,6 +29,16 @@ COMMANDS = (
 ) + tuple(("template:" + item.key, item.title, "教学模板 · " + " / ".join(item.tags)) for item in TEMPLATES)
 
 ICON_PATHS = {
+    "brand": '<path d="M9 3h6m-5 0v6L4 19q-.8 2 2 2h12q2.8 0 2-2L14 9V3M7.5 13h9"/><circle cx="10" cy="17" r=".6"/><circle cx="14.5" cy="18" r=".5"/><path d="M18 4h4m-2-2v4"/>',
+    "search": '<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
+    "import": '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
+    "help": '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.7 2.7 0 1 1 4 2.3c-1.5.9-1.5 1-1.5 2.4M12 17h.01"/>',
+    "backup": '<path d="M3 10a9 9 0 1 1 2 8M3 4v6h6M12 7v5l3 2"/>',
+    "exam-analysis": '<path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/>',
+    "refresh": '<path d="M4 11a8 8 0 1 1 2 6M4 5v6h6"/>',
+    "plus": '<path d="M12 5v14M5 12h14"/>',
+    "draft": '<path d="M14 3H5v18h14v-8M9 15l.8-3L18 4a2 2 0 0 1 2.8 2.8L12.5 15zM8 7h4"/>',
+    "basket": '<path d="M3 9h18l-2 11H5zM7 9l4-6m6 6-4-6M9 13v3m6-3v3"/>',
     "home": '<path d="M3 11 12 3l9 8M6 10v11h12V10M10 21v-7h4v7"/>',
     "library": '<rect x="4" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="18" rx="1"/><path d="m17 4 4 16M5 7h3m3 0h3"/>',
     "paper": '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
@@ -40,9 +52,11 @@ ICON_PATHS = {
 }
 
 
-def studio_icon(key, size=22):
+def studio_icon(key, size=22, *, color="#08776C", tile=None):
     drawing = ICON_PATHS.get(key, ICON_PATHS["templates"])
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="#247F58" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{drawing}</g></svg>'
+    backdrop = f'<rect x="0" y="0" width="24" height="24" rx="6" fill="{tile}"/>' if tile else ""
+    transform = "translate(5 5) scale(.58)" if tile else ""
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{backdrop}<g transform="{transform}" fill="none" stroke="{color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">{drawing}</g></svg>'
     pixmap = QPixmap(size * 2, size * 2)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
@@ -50,6 +64,23 @@ def studio_icon(key, size=22):
     painter.end()
     pixmap.setDevicePixelRatio(2)
     return QIcon(pixmap)
+
+
+def _normalized(text):
+    return unicodedata.normalize("NFKC", text).casefold().strip()
+
+
+def matching_commands(query):
+    """Prioritize exact titles, then title matches, retaining menu order on ties."""
+    normalized = _normalized(query)
+    words = normalized.split()
+    ranked = []
+    for key, title, tags in COMMANDS:
+        heading = _normalized(title)
+        if all(word in heading + " " + _normalized(tags) for word in words):
+            priority = 0 if heading == normalized else 1 if all(w in heading for w in words) else 2
+            ranked.append((priority, (key, title, tags)))
+    return [row for _, row in sorted(ranked, key=lambda row: row[0])]
 
 
 class CommandPalette(QDialog):
@@ -68,22 +99,41 @@ class CommandPalette(QDialog):
         self.results = QListWidget()
         self.results.setWordWrap(True)
         root.addWidget(self.results, 1)
+        self.query.setClearButtonEnabled(True)
+        self.query.installEventFilter(self)
+        self.results.setAccessibleName("匹配的功能和教学模板")
+        self.results.setIconSize(QSize(22, 22))
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setObjectName("MutedLabel")
+        self.status.setAccessibleName("功能搜索提示")
+        root.addWidget(self.status)
         self.query.textChanged.connect(self.search)
         self.query.returnPressed.connect(self.choose)
         self.results.itemActivated.connect(lambda *_: self.choose())
         self.search("")
         self.query.setFocus()
 
+    def eventFilter(self, watched, event):
+        if watched is self.query and event.type() == QEvent.Type.KeyPress:
+            step = {Qt.Key.Key_Down: 1, Qt.Key.Key_Up: -1}.get(event.key())
+            if step and self.results.count():
+                self.results.setCurrentRow((self.results.currentRow() + step) % self.results.count())
+                return True
+        return super().eventFilter(watched, event)
+
     def search(self, query):
         self.results.clear()
-        for key, title, tags in COMMANDS:
-            if all(word in (title + " " + tags).casefold() for word in query.casefold().split()):
-                item = QListWidgetItem(title + "  ·  " + tags)
-                item.setData(Qt.ItemDataRole.UserRole, key)
-                item.setToolTip(title + '\n' + tags)
-                self.results.addItem(item)
+        for key, title, tags in matching_commands(query):
+            item = QListWidgetItem(studio_icon(key), title + "  ·  " + tags)
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            item.setToolTip(title + "\n" + tags)
+            self.results.addItem(item)
         if self.results.count():
             self.results.setCurrentRow(0)
+            self.status.setText(f"{self.results.count()} 个结果    ↑ ↓ 选择    Enter 打开    Esc 返回")
+        else:
+            self.status.setText("未找到匹配的功能。试试“讲评”“分组”或“备份”。")
 
     def choose(self):
         item = self.results.currentItem()
