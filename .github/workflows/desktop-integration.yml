@@ -10,6 +10,48 @@ concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  teacher-workflows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install desktop and test dependencies
+        run: python -m pip install -r requirements-dev.txt "PySide6==6.11.2"
+      - name: Exercise native workflows with temporary profiles and synthetic material
+        run: >-
+          python -m pytest -q --tb=short --durations=10
+          -p staging.coordination.deeptutor_gateway.tests.no_office_plugin
+          -p staging.coordination.deeptutor_gateway.tests.workbench_qt_plugin
+          staging/coordination/deeptutor_gateway/tests/test_page_history_ui.py
+          staging/coordination/deeptutor_gateway/tests/test_editor_recovery_conflicts.py
+          staging/coordination/deeptutor_gateway/tests/test_home_selection_ui.py
+          staging/coordination/deeptutor_gateway/tests/test_preparation_responsive_refactor.py
+          staging/coordination/deeptutor_gateway/tests/test_classroom_responsive_refactor.py
+          staging/coordination/deeptutor_gateway/tests/test_work_shelf_responsive_refactor.py
+          staging/coordination/deeptutor_gateway/tests/test_unified_exam_handoff_ui.py
+          staging/coordination/deeptutor_gateway/tests/test_paper_navigation_pending.py
+          staging/coordination/deeptutor_gateway/tests/test_explorer_responsive_refactor.py
+          staging/coordination/deeptutor_gateway/tests/test_paper_projection.py
+          staging/coordination/deeptutor_gateway/tests/test_paper_title_save_coalescing.py
+          staging/coordination/deeptutor_gateway/tests/test_exam_dashboard_refactor.py
+          staging/coordination/deeptutor_gateway/tests/test_textbook_index_responsive.py
+          staging/coordination/deeptutor_gateway/tests/test_student_page_responsive.py
+          --junitxml=desktop-qa/teacher-workflows.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: teacher-workflows-${{ github.sha }}
+          path: desktop-qa/teacher-workflows.xml
+          retention-days: 14
+          if-no-files-found: error
   windows-check:
     runs-on: windows-latest
     timeout-minutes: 20
