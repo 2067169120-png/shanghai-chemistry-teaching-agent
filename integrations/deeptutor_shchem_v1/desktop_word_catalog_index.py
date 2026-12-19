@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import base64
-import json
 import marshal
 import os
 import re
@@ -23,6 +22,7 @@ from types import FunctionType
 from uuid import uuid4
 
 from .json_codec import (
+    canonical_json,
     canonical_digest as _digest,
     strict_json_loads,
 )
@@ -278,8 +278,12 @@ class WordCatalogIndex:
 
     @staticmethod
     def _identity(binding):
-        return _digest([binding["catalog_index_revision"], binding["question_rule_sha256"],
-                        binding["source_sha256"], binding["source_name"]])
+        return _digest(WordCatalogIndex._source_key(binding))
+
+    @staticmethod
+    def _source_key(binding):
+        return (binding["catalog_index_revision"], binding["question_rule_sha256"],
+                binding["source_sha256"], binding["source_name"])
 
     @staticmethod
     def _decode(row):
@@ -338,6 +342,18 @@ class WordCatalogIndex:
         except (OSError, sqlite3.DatabaseError, ValueError, TypeError, KeyError, RecursionError):
             return None
 
+    @staticmethod
+    def _insert(connection, table, identity, record):
+        # The checksum already uses compact canonical JSON. Write that same
+        # representation once. _decode still accepts earlier, spaced payloads.
+        payload = canonical_json(record)
+        encoded = payload.encode("utf-8")
+        if len(encoded) > MAX_RECORD_BYTES:
+            return False
+        connection.execute(f"INSERT OR REPLACE INTO {table} VALUES (?,?,?)",
+                           (identity, hashlib.sha256(encoded).hexdigest(), payload))
+        return True
+
     def _write(self, table, records, expected_revisions, extras=()):
         with self._connect(readonly=False) as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -348,19 +364,14 @@ class WordCatalogIndex:
                     if expected_revisions is not None and (old[0] if old else None) != expected_revisions[identity]:
                         connection.rollback()
                         return False
-                    payload = json.dumps(record, ensure_ascii=False, sort_keys=True, allow_nan=False)
-                    if len(payload.encode()) > MAX_RECORD_BYTES:
+                    if not self._insert(connection, table, identity, record):
                         connection.rollback()
                         return False
-                    connection.execute(f"INSERT OR REPLACE INTO {table} VALUES (?,?,?)",
-                                       (identity, _digest(record), payload))
                 for extra_table, identity, record in extras:
                     check_read_cancelled()
-                    payload = json.dumps(record, ensure_ascii=False, sort_keys=True, allow_nan=False)
-                    if len(payload.encode()) > MAX_RECORD_BYTES:
+                    if not self._insert(connection, extra_table, identity, record):
                         connection.rollback()
                         return False
-                    connection.execute(f"INSERT OR REPLACE INTO {extra_table} VALUES (?,?,?)", (identity, _digest(record), payload))
                 check_read_cancelled()
                 connection.commit()
                 return True
@@ -399,10 +410,11 @@ class WordCatalogIndex:
 
     def _records(self, binding, items):
         rows, searches = [], []
+        source = self._identity(binding)
         for row in items:
             rows.append({key: value for key, value in row.items() if key != "search_projection"})
             if "search_projection" in row:
-                searches.append(("searches", self.search_identity(binding, row["key"], row["revision"]),
+                searches.append(("searches", _digest([source, row["key"], row["revision"]]),
                     {"binding": binding, "key": row["key"], "question_revision": row["revision"], "projection": row["search_projection"]}))
         return {"binding": binding, "items": rows}, searches
 
@@ -428,10 +440,18 @@ class WordCatalogIndex:
 
     def _search_batch(self, connection, batch, tokens):
         """Read bounded rows from one snapshot. A damaged posting is a local miss."""
+        # A missing posting key rules a row out without parsing a possibly
+        # large document. Only reject definite misses. Escaped JSON keys can
+        # spell a token without its literal bytes, so fall back to full decode.
+        required = tuple(f'"{token}"' for token in dict.fromkeys(tokens[:4]))
         placeholders = ",".join("?" for _ in batch)
         sql = f"SELECT identity,revision,payload FROM searches WHERE identity IN ({placeholders})"
         for identity, checksum, payload in connection.execute(sql, tuple(batch)):
             check_read_cancelled()
+            if not isinstance(payload, str) or len(payload) > MAX_RECORD_BYTES:
+                continue
+            if any(token not in payload for token in required) and "\\u" not in payload:
+                continue
             key, binding, revision = batch[identity]
             try:
                 record = self._decode((checksum, payload))
@@ -458,11 +478,18 @@ class WordCatalogIndex:
             with self._connect(readonly=True) as connection:
                 connection.execute("BEGIN")
                 batch = {}
+                previous_source = None
                 for key, (binding, revision) in bindings.items():
                     check_read_cancelled()
                     if key in memory:
                         continue
-                    identity = self.search_identity(binding, key, revision)
+                    # Consecutive questions often belong to the same Word
+                    # document. Reuse only the immutable fields of its key.
+                    source = self._source_key(binding)
+                    if source != previous_source:
+                        source_id = _digest(source)
+                        previous_source = source
+                    identity = _digest([source_id, key, revision])
                     batch[identity] = (key, binding, revision)
                     if len(batch) == SEARCH_BATCH_SIZE:
                         persisted.update(self._search_batch(connection, batch, tokens))
