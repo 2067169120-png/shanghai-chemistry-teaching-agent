@@ -10,7 +10,7 @@ page-label, status, and candidate-review layers.
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QDoubleValidator, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -91,6 +92,18 @@ def _field(value: object, name: str, default: Any = None) -> Any:
     return getattr(value, name, default)
 
 
+class _PageChoice(QComboBox):
+    """Scrolling a long intake form must not change the student or a page binding."""
+
+    def __init__(self):
+        super().__init__()
+        # Leave room for the grade or page number beside the drop-down arrow.
+        self.setStyleSheet("QComboBox { padding: 8px 4px; } QComboBox::drop-down { width: 18px; }")
+
+    def wheelEvent(self, event):
+        event.ignore()
+
+
 def _stacked_field(label_text: str, editor: QWidget) -> QWidget:
     container = QWidget()
     container.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -113,6 +126,7 @@ def _clear_layout(layout: QVBoxLayout | QBoxLayout) -> None:
         widget = item.widget()
         child_layout = item.layout()
         if widget is not None:
+            widget.hide()
             widget.deleteLater()
         elif child_layout is not None:
             _clear_layout(child_layout)  # type: ignore[arg-type]
@@ -187,10 +201,7 @@ class NewStudentDialog(QDialog):
         root.addWidget(retention_help)
 
         self.consent = QCheckBox(
-            "我已取得处理这份匿名化学生材料所需的同意，\n并确认只按教学诊断用途使用。"
-        )
-        self.consent.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            "我已取得处理这份匿名化\n学生材料所需的同意，\n并确认只按教学诊断用途使用。"
         )
         self.consent.setAccessibleName("确认学生材料处理同意")
         root.addWidget(self.consent)
@@ -354,13 +365,17 @@ class MatchEditor(CardFrame):
         *,
         allow_empty: bool,
     ) -> tuple[QComboBox, QWidget]:
-        combo = QComboBox()
+        combo = _PageChoice()
         combo.setAccessibleName(accessible_name)
         combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         if allow_empty:
             combo.addItem("不使用参考答案页", None)
         for page in pages:
-            combo.addItem(str(_field(page, "label_zh", "页面")), page)
+            # The field already names the role. Keep the distinguishing page
+            # number visible when all three selectors share one row.
+            label = str(_field(page, "label_zh", "页面"))
+            combo.addItem(label.removeprefix(f"{_field(page, 'role_zh', '')} · "), page)
+            combo.setItemData(combo.count() - 1, label, Qt.ItemDataRole.ToolTipRole)
         selected_index = 0 if combo.count() else -1
         for index in range(combo.count()):
             page = combo.itemData(index)
@@ -435,6 +450,8 @@ class MatchEditor(CardFrame):
 
     def set_compact(self, compact: bool) -> None:
         self._compact = compact
+        margin = 6 if compact else 16
+        self.layout().setContentsMargins(margin, 14, margin, 14)
         direction = (
             QBoxLayout.Direction.TopToBottom
             if compact
@@ -776,6 +793,8 @@ class ReviewItemCard(CardFrame):
         self.score_row.setDirection(direction)
         self.diagnosis_row.setDirection(direction)
         self.error_row.setDirection(direction)
+        margin = 6 if compact else 16
+        self.layout().setContentsMargins(margin, 14, margin, 14)
 
 
 class StudentPage(QWidget):
@@ -794,6 +813,7 @@ class StudentPage(QWidget):
         self.tasks = tasks
         self._compact = False
         self._view_generation = 0
+        self._creating_student = False
         self._context_task_id: str | None = None
         self._recent_task_id: str | None = None
         self._local_task_id: str | None = None
@@ -819,6 +839,7 @@ class StudentPage(QWidget):
         self._sections: tuple[object, ...] = ()
         self.match_editors: list[MatchEditor] = []
         self.review_editors: list[ReviewItemCard] = []
+        self._saved_matches = ()
         self._recent_rows: list[QBoxLayout] = []
 
         content = QWidget()
@@ -842,7 +863,6 @@ class StudentPage(QWidget):
         self.curriculum_status.setAccessibleName("学生诊断教材目录状态")
         self.curriculum_status.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.curriculum_status.hide()
-        self.content_layout.addWidget(self.curriculum_status)
 
         self.identity_card = CardFrame()
         identity_layout = QVBoxLayout(self.identity_card)
@@ -857,11 +877,11 @@ class StudentPage(QWidget):
         privacy.setWordWrap(True)
         privacy.setAccessibleName("学生身份匿名化提醒")
         set_status(privacy, "attention")
-        identity_layout.addWidget(privacy)
         self.identity_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.identity_row.setSpacing(8)
-        self.student_combo = QComboBox()
+        self.student_combo = _PageChoice()
         self.student_combo.setAccessibleName("选择匿名学生")
+        self.student_combo.setToolTip("切换匿名学生会清空未保存的文件选择。")
         self.student_combo.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
@@ -869,19 +889,26 @@ class StudentPage(QWidget):
         self.new_student_button = QPushButton("新建匿名学生")
         self.new_student_button.setAccessibleName("新建匿名学生资料")
         self.new_student_button.clicked.connect(self._new_student)
-        self.identity_row.addWidget(_stacked_field("匿名学生", self.student_combo), 1)
-        self.identity_row.addWidget(self.new_student_button)
+        self.identity_row.addWidget(self.student_combo, 1)
+        identity_actions = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        identity_actions.setSpacing(6)
+        identity_actions.addWidget(self.new_student_button)
         self.roster_button = QPushButton("本地班级名册")
+        self.roster_button.setAccessibleName("打开本地班级名册")
         self.roster_button.setObjectName("QuietButton")
         self.roster_button.clicked.connect(self._open_local_roster)
         self.roster_button.setEnabled(callable(getattr(facade, "student_roster_store", None)))
-        self.identity_row.addWidget(self.roster_button)
+        identity_actions.addWidget(self.roster_button)
+        self.identity_row.addLayout(identity_actions)
         identity_layout.addLayout(self.identity_row)
+        identity_layout.addWidget(privacy)
         self.local_identity_label = QLabel("")
         self.local_identity_label.setWordWrap(True)
+        self.local_identity_label.setTextFormat(Qt.TextFormat.PlainText)
         self.local_identity_label.setAccessibleName("已明确绑定的本地学生身份")
         identity_layout.addWidget(self.local_identity_label)
         self.content_layout.addWidget(self.identity_card)
+        self.content_layout.addWidget(self.curriculum_status)
 
         self.files_heading = QLabel("2　本机材料")
         self.files_heading.setObjectName("CardTitle")
@@ -923,7 +950,7 @@ class StudentPage(QWidget):
         self.new_submission_button = QPushButton("新建一次分析")
         self.new_submission_button.setObjectName("QuietButton")
         self.new_submission_button.setAccessibleName("新建一次独立学生分析")
-        self.new_submission_button.clicked.connect(lambda: self._reset_submission())
+        self.new_submission_button.clicked.connect(self._new_submission)
         self.new_submission_button.hide()
         self.local_actions.addWidget(self.prepare_button)
         self.local_actions.addWidget(self.new_submission_button)
@@ -937,6 +964,7 @@ class StudentPage(QWidget):
         matching_layout.setSpacing(10)
         matching_title = QLabel("3　确认页面与临时作答单元配对")
         matching_title.setObjectName("CardTitle")
+        matching_title.setWordWrap(True)
         matching_layout.addWidget(matching_title)
         matching_help = QLabel(
             "系统初始按每张学生作答页生成一个临时匹配，不代表正式小题切分。"
@@ -976,7 +1004,7 @@ class StudentPage(QWidget):
         model_layout.addWidget(self.model_status)
         self.model_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.model_row.setSpacing(8)
-        self.profile_combo = QComboBox()
+        self.profile_combo = _PageChoice()
         self.profile_combo.setAccessibleName("选择学生视觉分析模型")
         self.profile_combo.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
@@ -1094,6 +1122,7 @@ class StudentPage(QWidget):
         self.work_batch_button.clicked.connect(self._open_work_batch)
         review_actions.addWidget(self.work_batch_button)
         self.exam_analysis_button = QPushButton("考试分析（Excel）")
+        self.exam_analysis_button.setAccessibleName("考试分析（Excel）")
         self.exam_analysis_button.setToolTip("导入成绩与试卷，查看真实统计及API讲评建议")
         self.exam_analysis_button.clicked.connect(self._open_exam_analysis)
         review_actions.addWidget(self.exam_analysis_button)
@@ -1104,6 +1133,7 @@ class StudentPage(QWidget):
         self.poll_timer = QTimer(self)
         self.poll_timer.setInterval(900)
         self.poll_timer.timeout.connect(self._poll_submission)
+        self._set_intake_enabled(False)
         self._update_prepare_enabled()
         QTimer.singleShot(0, self._load_context)
 
@@ -1143,6 +1173,7 @@ class StudentPage(QWidget):
 
     def _context_loaded(self, payload: Mapping[str, object]) -> None:
         self._context_task_id = None
+        selected_id = _field(self._selected_student(), "student_id")
         self._student_profiles = tuple(payload.get("students", ()))
         self._provider_profiles = tuple(payload.get("profiles", ()))
         self._sections = tuple(payload.get("sections", ()))
@@ -1157,13 +1188,16 @@ class StudentPage(QWidget):
             )
         else:
             self.curriculum_status.hide()
-        self.student_combo.blockSignals(True)
-        self.student_combo.clear()
-        for profile in self._student_profiles:
-            label = str(_field(profile, "label_zh", "匿名学生"))
-            grade = str(_field(profile, "grade", "待核验"))
-            self.student_combo.addItem(f"{label} · {grade}", profile)
-        self.student_combo.blockSignals(False)
+        with QSignalBlocker(self.student_combo):
+            self.student_combo.clear()
+            for profile in self._student_profiles:
+                label = str(_field(profile, "label_zh", "匿名学生"))
+                grade = str(_field(profile, "grade", "待核验"))
+                self.student_combo.addItem(f"{label} · {grade}", profile)
+            if selected_id:
+                index = next((i for i, profile in enumerate(self._student_profiles)
+                              if _field(profile, "student_id") == selected_id), -1)
+                self.student_combo.setCurrentIndex(index)
         self.profile_combo.blockSignals(True)
         self.profile_combo.clear()
         for profile in self._provider_profiles:
@@ -1175,9 +1209,16 @@ class StudentPage(QWidget):
             )
         self.profile_combo.blockSignals(False)
         self._profile_changed()
-        if self.student_combo.count():
+        if selected_id and _field(self._selected_student(), "student_id") == selected_id:
+            # A reordered list is not a student switch. Keep local input and pending work.
+            self._refresh_local_identity()
+            return
+        self._student_changed()
+        if self._selected_student() is not None:
             set_status(self.status, "success", "已读取匿名学生；可开始准备一份作答。")
-            self._student_changed()
+        elif self.student_combo.count():
+            set_status(self.status, "attention", "原匿名档案已不在列表中，请重新选择。")
+            self.recent_status.setText("选择匿名学生后读取最近任务。")
         else:
             set_status(
                 self.status,
@@ -1189,53 +1230,74 @@ class StudentPage(QWidget):
 
     def _context_failed(self, message: str) -> None:
         self._context_task_id = None
+        if self._selected_student() is None:
+            self._set_intake_enabled(True)
         set_status(self.status, "error", message)
         self._update_prepare_enabled()
 
     def _new_student(self) -> None:
         dialog = NewStudentDialog(self)
-        if (
-            dialog.exec() != QDialog.DialogCode.Accepted
-            or not dialog.consent.isChecked()
-        ):
-            set_status(self.status, "attention", "未创建匿名学生；没有保存任何新资料。")
-            return
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.consent.isChecked():
+                set_status(self.status, "attention", "未创建匿名学生；没有保存任何新资料。")
+                return
+            # Read Qt widgets on the GUI thread, before the worker is started.
+            grade = str(dialog.grade.currentData())
+            days = int(dialog.retention_days.value())
+        finally:
+            dialog.deleteLater()
+        generation = self._view_generation
+        self._creating_student = True
         self.new_student_button.setEnabled(False)
         set_status(self.status, "info", "正在本机创建匿名学生资料…")
         self.tasks.submit(
             "创建匿名学生",
             lambda: self.facade.create_student_profile(
-                grade=str(dialog.grade.currentData()),
-                retention_days=int(dialog.retention_days.value()),
-                consent_recorded=True,
+                grade=grade, retention_days=days, consent_recorded=True,
             ),
-            on_success=self._student_created,
+            on_success=lambda profile: self._student_created(profile, generation),
             on_failure=self._student_create_failed,
         )
 
-    def _student_created(self, profile: object) -> None:
-        self.new_student_button.setEnabled(True)
+    def _student_created(self, profile: object, generation: int | None = None) -> None:
+        self._creating_student = False
+        self.new_student_button.setEnabled(self.student_combo.isEnabled())
+        keep_current = (
+            (generation is not None and generation != self._view_generation)
+            or self._current_summary is not None or self._local_task_id is not None
+            or self._open_task_id is not None
+            or any(panel.paths() for panel in self.file_panels.values())
+        )
         self._student_profiles = (*self._student_profiles, profile)
         self.student_combo.addItem(
             f"{_field(profile, 'label_zh', '匿名学生')} · {_field(profile, 'grade', '待核验')}",
             profile,
         )
-        self.student_combo.setCurrentIndex(self.student_combo.count() - 1)
-        set_status(self.status, "success", "匿名学生已在本机创建。")
+        if keep_current:
+            set_status(self.status, "info", "新档案已创建，当前档案和输入保留。可在列表中切换。")
+        else:
+            self.student_combo.setCurrentIndex(self.student_combo.count() - 1)
+            set_status(self.status, "success", "匿名学生已在本机创建。")
         self._update_prepare_enabled()
 
     def _student_create_failed(self, message: str) -> None:
-        self.new_student_button.setEnabled(True)
+        self._creating_student = False
+        self.new_student_button.setEnabled(self.student_combo.isEnabled())
         set_status(self.status, "error", message)
 
     def _student_changed(self) -> None:
         # File selections are scoped to the selected anonymous student.  Never
         # carry prior paths across an identity change, even before local copy.
+        had_files = any(panel.paths() for panel in self.file_panels.values())
         self._reset_submission(clear_files=True)
         self._render_recent(())
         self._load_recent()
         self._update_prepare_enabled()
         self._refresh_local_identity()
+        if had_files:
+            set_status(self.status, "info", "已切换匿名档案，原文件选择已清空。请核对后重新添加。")
+        elif self._selected_student() is not None:
+            set_status(self.status, "info", "已选择匿名档案，请核对后添加本次材料。")
 
     def _refresh_local_identity(self) -> None:
         student = self._selected_student()
@@ -1248,7 +1310,7 @@ class StudentPage(QWidget):
             self.local_identity_label.setText("本地名册：" + "；".join(
                 f"{class_label} · {alias} · 成员{member_id[:8]}" for class_label, alias, member_id in values)
                 if values else "当前匿名档案尚未显式关联本地名册成员。")
-        except Exception:
+        except (OSError, RuntimeError, ValueError, TypeError, LookupError):
             self.local_identity_label.setText("本地名册暂时无法读取；匿名档案身份保留，不按姓名猜测。")
 
     def _open_local_roster(self) -> None:
@@ -1262,7 +1324,7 @@ class StudentPage(QWidget):
             dialog = StudentRosterDialog(self.facade, self)
             dialog.exec(); dialog.deleteLater()
             self._refresh_local_identity()
-        except Exception as error:
+        except (OSError, RuntimeError, ValueError, TypeError, LookupError) as error:
             self.status.setText(getattr(error, "message_zh", "本地名册暂时无法打开。"))
 
     def _selected_student(self) -> object | None:
@@ -1338,17 +1400,9 @@ class StudentPage(QWidget):
                 return
             if not is_current_task():
                 return
-            if (
-                student_id is not None
-                and str(_field(value, "student_id", student_id)) != student_id
-            ):
-                setattr(self, task_attribute, None)
-                return
-            if (
-                submission_id is not None
-                and str(_field(value, "submission_id", submission_id)) != submission_id
-            ):
-                setattr(self, task_attribute, None)
+            if ((student_id is not None and str(_field(value, "student_id", student_id)) != student_id)
+                    or (submission_id is not None and str(_field(value, "submission_id", submission_id)) != submission_id)):
+                on_failure("返回的匿名档案或任务与当前选择不一致，请重新核对。")
                 return
             on_success(value)
 
@@ -1409,6 +1463,7 @@ class StudentPage(QWidget):
             self._selected_student() is not None
             and self._current_summary is None
             and self._local_task_id is None
+            and self._open_task_id is None
         )
 
     def _prepare_locally(self) -> None:
@@ -1482,6 +1537,8 @@ class StudentPage(QWidget):
         )
         self._render_submission(summary)
         self._load_recent()
+        if self.match_editors:
+            self._reveal(self.match_editors[0].question_combo)
 
     def _local_prepare_failed(self, message: str) -> None:
         self._local_task_id = None
@@ -1496,9 +1553,49 @@ class StudentPage(QWidget):
 
     def _set_intake_enabled(self, enabled: bool) -> None:
         self.student_combo.setEnabled(enabled)
-        self.new_student_button.setEnabled(enabled)
+        self.new_student_button.setEnabled(enabled and not self._creating_student)
         for panel in self.file_panels.values():
-            panel.setEnabled(enabled)
+            panel.setEnabled(enabled and self._selected_student() is not None)
+
+    def _reveal(self, widget: QWidget) -> None:
+        # Collapsing the intake panels changes the scroll range after this event.
+        generation = self._view_generation
+
+        def reveal() -> None:
+            if generation == self._view_generation and widget.isVisible():
+                self.scroll.ensureWidgetVisible(widget, 8, 40)
+
+        # Give both the new editor and its enclosing scroll area a layout pass.
+        # Use the editor as context so replacing it also cancels the pending reveal.
+        QTimer.singleShot(0, widget, lambda: QTimer.singleShot(0, widget, reveal))
+
+    def _can_leave_submission(self) -> bool:
+        if self._matching_task_id or self._review_action_task_id:
+            set_status(self.status, "attention", "正在保存当前记录，请完成后再切换。")
+            self._reveal(self.status)
+            return False
+        changed = self._practice_review_dirty or any(
+            editor.score_edit.text() or editor.score_reason.text() or editor.teacher_note.text()
+            for editor in self.review_editors
+        )
+        if not changed and tuple(editor.edit_payload() for editor in self.match_editors) == self._saved_matches:
+            return True
+        generation = self._view_generation
+        answer = QMessageBox.question(
+            self, "保留当前输入",
+            "有未记录的匹配、评分或诊断修改。\n放弃修改并继续？已保存的记录保留。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes and generation == self._view_generation
+
+    def _new_submission(self) -> None:
+        if not self._can_leave_submission():
+            return
+        self._reset_submission()
+        set_status(self.status, "info", "请核对匿名档案，再添加本次材料。")
+        self._load_recent()
+        self._reveal(self.student_combo)
 
     def _reset_submission(self, *, clear_files: bool = True) -> None:
         self._advance_view_generation()
@@ -1525,6 +1622,7 @@ class StudentPage(QWidget):
         self._current_summary = None
         self._current_review = None
         self.review_desk_button.setEnabled(False)
+        self._update_analysis_button()
         self._set_intake_enabled(True)
         self.files_heading.show()
         self.prepare_button.show()
@@ -1541,6 +1639,7 @@ class StudentPage(QWidget):
         _clear_layout(self.match_items)
         _clear_layout(self.review_items)
         self.match_editors.clear()
+        self._saved_matches = ()
         self.review_editors.clear()
         set_status(
             self.materials_status,
@@ -1628,6 +1727,7 @@ class StudentPage(QWidget):
         pages = tuple(_field(summary, "pages", ()) or ())
         _clear_layout(self.match_items)
         self.match_editors.clear()
+        self._saved_matches = ()
         self.matching_card.setVisible(bool(matches))
         if not matches:
             return
@@ -1635,11 +1735,12 @@ class StudentPage(QWidget):
         for match in matches:
             editor = MatchEditor(match, pages)
             editor.set_editable(editable)
-            editor.set_compact(self._compact)
+            editor.set_compact(self.width() < 760)
             editor.preview_requested.connect(self._preview_page)
             editor.changed.connect(self._update_matching_enabled)
             self.match_items.addWidget(editor)
             self.match_editors.append(editor)
+        self._saved_matches = tuple(editor.edit_payload() for editor in self.match_editors)
         if editable:
             set_status(
                 self.matching_status,
@@ -1820,6 +1921,7 @@ class StudentPage(QWidget):
 
     def _confirmation_prepared(self, confirmation: object) -> None:
         self._confirmation_task_id = None
+        generation = self._view_generation
         pages = tuple(_field(confirmation, "pages", ()))
         page_map = {_field(page, "sha256"): page for page in pages}
 
@@ -1836,6 +1938,9 @@ class StudentPage(QWidget):
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         identifiers_clear = dialog.identifiers_clear.isChecked()
         egress_confirmed = dialog.egress_confirmed.isChecked()
+        dialog.deleteLater()
+        if generation != self._view_generation:
+            return
         if not accepted or not dialog._ready or not (identifiers_clear and egress_confirmed):
             set_status(
                 self.model_status,
@@ -1865,6 +1970,19 @@ class StudentPage(QWidget):
     ) -> None:
         student = self._selected_student()
         if student is None or not (identifiers_clear and egress_confirmed):
+            return
+        # The confirmation dialog runs a nested event loop. An old confirmation
+        # cannot authorize dispatch for another student, task, or model.
+        summary = self._current_summary
+        profile = self._selected_profile()
+        if (summary is None or _field(student, "student_id") != _field(confirmation, "student_id")
+                or _field(summary, "student_id") != _field(confirmation, "student_id")
+                or _field(summary, "submission_id") != _field(confirmation, "submission_id")
+                or not _profile_is_ready(profile)
+                or _field(profile, "profile_id") != _field(confirmation, "provider_profile_id")
+                or _field(profile, "revision") != _field(confirmation, "provider_revision")):
+            set_status(self.model_status, "attention", "档案、作答或模型选择已变化。未发送任何页面，请重新确认。")
+            self._update_analysis_button()
             return
         self.progress_card.show()
         self.progress.setRange(0, 0)
@@ -2053,6 +2171,8 @@ class StudentPage(QWidget):
     def _render_recent(self, summaries: Sequence[object]) -> None:
         _clear_layout(self.recent_items)
         self._recent_rows.clear()
+        student_id = _field(self._selected_student(), "student_id")
+        summaries = tuple(item for item in summaries if _field(item, "student_id") == student_id)
         if not summaries:
             self.recent_status.setText("这个匿名学生尚无分析任务。")
             return
@@ -2093,34 +2213,38 @@ class StudentPage(QWidget):
 
     def _open_recent(self, summary: object) -> None:
         student = self._selected_student()
-        if student is None or self._open_task_id is not None:
+        if (student is None or self._open_task_id is not None or self._local_task_id is not None
+                or self._matching_task_id or self._review_action_task_id):
             return
         student_id = str(_field(student, "student_id"))
-        submission_id = str(_field(summary, "submission_id"))
-        # Opening a different durable task is a view transition.  Clear any
-        # unsubmitted file paths and invalidate callbacks from the old task.
-        self._reset_submission(clear_files=True)
+        submission_id = _field(summary, "submission_id")
+        if not submission_id or _field(summary, "student_id") != student_id:
+            return
+        # Keep the current view intact until the requested record has been verified.
         generation = self._view_generation
         self._set_intake_enabled(False)
         self.prepare_button.setEnabled(False)
         set_status(self.status, "info", "正在读取本机任务最新状态…")
 
-        def opened(value: object) -> None:
-            self._open_task_id = None
-            if str(_field(value, "submission_id")) != submission_id:
-                self._set_intake_enabled(True)
-                self._update_prepare_enabled()
-                set_status(
-                    self.status, "error", "本机任务返回与所选分析不一致，请重试。"
-                )
-                return
-            self._render_submission(value)
-
         def failed(message: str) -> None:
             self._open_task_id = None
-            self._set_intake_enabled(True)
+            self._set_intake_enabled(self._current_summary is None)
             self._update_prepare_enabled()
             set_status(self.status, "error", message)
+            self._reveal(self.status)
+
+        def opened(value: object) -> None:
+            if _field(value, "student_id") != student_id or _field(value, "submission_id") != submission_id:
+                failed("本机任务返回与所选分析不一致，请重试。")
+                return
+            if not self._can_leave_submission():
+                if self._view_matches(generation, student_id=student_id):
+                    self._open_task_id = None
+                    set_status(self.status, "info", "当前作答和未记录输入已保留。")
+                return
+            self._reset_submission(clear_files=True)
+            self._render_submission(value)
+            self._reveal(self.status)
 
         self._submit_view_task(
             "打开学生分析任务",
@@ -2227,13 +2351,25 @@ class StudentPage(QWidget):
             set_status(self.status, "attention", "当前评分正在保存，完成后再打开作业批次。")
             return
         dialog = WorkBatchDialog(self.facade, self.tasks, self.window())
+        # A populated batch adds the image viewer and a second row of scoring
+        # controls after opening. Reserve their height even when the host is small.
+        if self.window().height() < 860:
+            dialog.setStyleSheet(
+                "QPushButton, QPushButton#QuietButton, QComboBox, QLineEdit "
+                "{ padding: 3px 8px; min-height: 19px; }"
+            )
+        dialog.resize(self.window().size().boundedTo(QSize(1366, 860)).expandedTo(QSize(800, 744)))
         dialog.exec()
         dialog.deleteLater()
         # Do not replace the parent page's in-progress teacher inputs on return.
         set_status(self.status, "info", "批次窗口已返回。本页已有输入保持；同一作答的保存结果可重新读取后核对。")
 
     def _open_review_desk(self) -> None:
-        from .student_review_desk import StudentReviewDesk, editor_values, restore_values
+        from .student_review_desk import (
+            StudentReviewDesk,
+            editor_values,
+            restore_values,
+        )
         if (self._current_summary is None or self._current_review is None
                 or self._review_task_id or self._review_action_task_id):
             set_status(self.status, "attention", "请先打开已有分析结果，或等待当前记录保存结束。")
@@ -2252,6 +2388,7 @@ class StudentPage(QWidget):
             self._current_review, self._sections,
             student_label=str(_field(self._selected_student(), "label_zh", "匿名学生")),
             initial_edits=initial, parent=self.window())
+        dialog.resize(dialog.size().boundedTo(self.window().size()).expandedTo(QSize(800, 700)))
         dialog.exec()
         dialog.viewer.stop()
         if (_field(self._current_summary, "submission_id") == dialog.submission_id
@@ -2538,8 +2675,6 @@ class StudentPage(QWidget):
             else QBoxLayout.Direction.LeftToRight
         )
         for layout in (
-            self.review_actions,
-            self.identity_row,
             self.local_actions,
             self.model_row,
             self.progress_actions,
@@ -2547,19 +2682,42 @@ class StudentPage(QWidget):
         ):
             layout.setDirection(direction)
         for editor in self.match_editors:
-            editor.set_compact(self._compact)
+            editor.set_compact(self.width() < 760)
         for editor in self.review_editors:
             editor.set_compact(self._compact)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
-        compact = event.size().width() < 600
-        if compact != self._compact:
-            self._compact = compact
-            margin = 12 if compact else 28
-            top = 16 if compact else 24
-            bottom = 20 if compact else 32
-            self.content_layout.setContentsMargins(margin, top, margin, bottom)
-            self._apply_responsive_layouts()
+        width = event.size().width()
+        self._compact = width < 600
+        narrow = width < 530
+        # The sidebar leaves only 266 px at the smallest supported window.
+        # Keep all three destinations available without stacking a fixed toolbar.
+        self.review_actions.setContentsMargins(8 if narrow else 16, 6, 8 if narrow else 16, 4)
+        self.review_actions.setSpacing(4 if narrow else 6)
+        self.review_desk_button.setText("同屏批改" if narrow else "打开作答与评分（同屏批改）")
+        self.exam_analysis_button.setText("考试分析" if narrow else "考试分析（Excel）")
+        for button in (self.review_desk_button, self.work_batch_button, self.exam_analysis_button):
+            padding = "padding-left: 5px; padding-right: 5px;" if narrow else ""
+            if button.styleSheet() != padding:
+                button.setStyleSheet(padding)
+        self.identity_row.setDirection(
+            QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
+        )
+        self.roster_button.setText("本地名册" if width < 320 else "本地班级名册")
+        if self._compact:
+            self.content_layout.setContentsMargins(8, 8, 8, 14)
+            self.content_layout.setSpacing(10)
+        else:
+            self.content_layout.setContentsMargins(28, 24, 28, 32)
+            self.content_layout.setSpacing(18)
+        for card in (self.identity_card, self.local_card, self.matching_card, self.model_card,
+                     self.progress_card, self.review_card, self.recent_card):
+            margin = 8 if self._compact else 18
+            card.layout().setContentsMargins(margin, 12 if self._compact else 16, margin, 12 if self._compact else 16)
+        for panel in self.file_panels.values():
+            margin = 10 if self._compact else 16
+            panel.layout().setContentsMargins(margin, 14, margin, 14)
+        self._apply_responsive_layouts()
         super().resizeEvent(event)
 
     def closeEvent(self, event: object) -> None:
