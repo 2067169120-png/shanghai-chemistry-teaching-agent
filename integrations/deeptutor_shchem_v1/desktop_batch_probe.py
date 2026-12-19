@@ -80,6 +80,26 @@ def run_probe(output):
                     geometry.append({'size':list(size),'viewer_width':d.desk.viewer.width(),
                                      'actions_visible':True})
                     capture(d,'work-batch-wide.png' if size[0]>800 else 'work-batch-compact.png')
+                d.resize(360, 560)
+                settle()
+                assert d.size().toTuple() == (360, 560) and d.desk.pane_tabs.isVisible()
+                for pane, name, controls in (
+                    (0, 'source', (d.desk.viewer.view,)),
+                    (1, 'grading', (d.desk.score_button, d.desk.diagnosis_button)),
+                    (2, 'pending', (d.desk.condition_save, d.desk.stash, d.desk.discard)),
+                ):
+                    d.desk.pane_tabs.setCurrentIndex(pane)
+                    settle()
+                    for control in controls:
+                        d.scroll.ensureWidgetVisible(control)
+                        settle()
+                        box = QRect(control.mapTo(d.scroll.viewport(), control.rect().topLeft()), control.size())
+                        assert control.isVisible() and d.scroll.viewport().rect().contains(box), name
+                    assert d.student.isVisible() and d.back.isVisible()
+                    assert d.desk.student_id == first_sid and d.desk._current == key
+                    assert d.desk.condition.currentData() == 'missing_page'
+                    capture(d, f'work-batch-360-{name}.png')
+                checks['compact_switch_keeps_student_and_condition'] = True
                 checks.update(actual_main_entry=True,explicit_members_created=True,student_switch=True,
                     pending_preserved=True,status_input_preserved=True,recorded_score_separate=True,
                     no_missing_as_zero=True,actions_visible=True)

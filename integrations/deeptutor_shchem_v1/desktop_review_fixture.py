@@ -239,6 +239,34 @@ class SyntheticTransport:
                                       body=json.dumps(reply).encode(),latency_ms=0,model_invoked=True)
 
 
+def _draw_review_page(draw, font, *, role, sample, number, chinese):
+    """Keep each synthetic role legible at fit-width and inside the test evidence box."""
+    volume, amount = (100, "0.020") if number == 1 else (200, "0.040")
+    role_title, lines = {
+        "question_pages": (
+            "题目" if chinese else "Question",
+            ("NaCl   0.20 mol/L", f"V = {volume} mL", "求溶质的物质的量。" if chinese else "Find n(NaCl)."),
+        ),
+        "student_work_pages": (
+            "学生作答" if chinese else "Student work",
+            ("n(NaCl) = c V", f"= 0.20 x {volume / 1000:.3f}", f"= {amount} mol"),
+        ),
+        "reference_answer_pages": (
+            "参考答案" if chinese else "Reference",
+            (f"V = {volume / 1000:.3f} L", "n(NaCl) = c V", f"n(NaCl) = {amount} mol"),
+        ),
+    }[role]
+    header = f"合成演示  /  样本 {sample}  /  第 {number} 题" if chinese else f"Synthetic sample {sample}  /  Item {number}"
+    draw.text((68, 40), header, fill="#546A74", font=font)
+    draw.line((68, 94, 812, 94), fill="#9DB5BA", width=2)
+    draw.text((110, 130), role_title, fill="#116862", font=font)
+    for i, line in enumerate(lines):
+        draw.text((110, 202 + i * 72), line, fill="#172F40", font=font)
+    draw.line((68, 482, 812, 482), fill="#D0DDE0", width=2)
+    note = "仅供软件测试，未使用真实学生资料。" if chinese else "Software test only. No real student data."
+    draw.text((68, 520), note, fill="#546A74", font=font)
+
+
 def seed_review(workspace, state, source_dir, *, shared_paper=False):
     """Create two visibly synthetic tasks using the real student manager."""
     from PIL import Image, ImageDraw, ImageFont
@@ -249,9 +277,14 @@ def seed_review(workspace, state, source_dir, *, shared_paper=False):
     facade=DesktopWorkbenchFacade(paths,curriculum_reader=curriculum,provider_store=provider,student_analysis_manager=manager)
     source_dir=Path(source_dir);source_dir.mkdir(parents=True,exist_ok=True)
     font=None
+    chinese = False
     for path in ('C:/Windows/Fonts/msyh.ttc','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'):
-        try: font=ImageFont.truetype(path,30);break
-        except OSError: pass
+        try:
+            font = ImageFont.truetype(path, 32)
+            chinese = path.endswith("msyh.ttc")
+            break
+        except OSError:
+            continue
     if font is None:font=ImageFont.load_default()
     students=[];submissions=[];sources=[]
     for student_no in range(2):
@@ -261,13 +294,8 @@ def seed_review(workspace, state, source_dir, *, shared_paper=False):
             files=[]
             for n in range(2):
                 image=Image.new('RGB',(880,1100),'white');draw=ImageDraw.Draw(image)
-                lines=['SYNTHETIC REVIEW FIXTURE - NOT A REAL STUDENT',f'Sample {0 if shared_paper and role != "student_work_pages" else student_no+1} / item {n+1} / {role}',
-                       'NaCl   H2SO4   12.5 mol/L',
-                       'Original page retained in full; use zoom to inspect.',
-                       'Teacher score and reason are saved independently.']
-                for i,line in enumerate(lines):draw.text((40,65+i*90),line,fill='black',font=font)
-                draw.rectangle((85,340,705,680),outline='black',width=2)
-                draw.text((110,425),'n = c * V',fill='black',font=font)
+                sample = 0 if shared_paper and role != "student_work_pages" else student_no + 1
+                _draw_review_page(draw, font, role=role, sample=sample, number=n + 1, chinese=chinese)
                 path=source_dir/f'synthetic-{student_no}-{role}-{n}.png';image.save(path);files.append(path);sources.append(path)
             submission=facade.add_student_submission_files(student_id=profile.student_id,submission_id=submission.submission_id,
                 role=role,files=files,expected_revision=submission.revision)

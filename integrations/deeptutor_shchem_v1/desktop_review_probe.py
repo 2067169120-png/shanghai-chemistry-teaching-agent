@@ -83,6 +83,23 @@ def run_probe(output):
                         'viewer_width':desk.viewer.width(),'editor_width':desk.editor_stack.width(),
                         'actions_visible':True})
                 capture(desk,'student-review-compact.png')
+                identity = desk.viewer.loaded_identity
+                assert identity is not None
+                desk.resize(360, 560)
+                settle()
+                assert desk.size().toTuple() == (360, 560) and desk.pane_tabs.isVisible()
+                for pane, name, controls in (
+                    (0, 'source', (desk.viewer.view, desk.viewer.role)),
+                    (1, 'grading', (desk.editor_stack, desk.score_button, desk.diagnosis_button)),
+                ):
+                    desk.pane_tabs.setCurrentIndex(pane)
+                    settle()
+                    for control in (*controls, desk.pane_tabs, desk.close_button):
+                        rect = QRect(control.mapTo(desk, control.rect().topLeft()), control.size())
+                        assert control.isVisible() and desk.rect().contains(rect), name
+                    assert desk._current == second and desk.viewer.loaded_identity == identity
+                    capture(desk, f'student-review-360-{name}.png')
+                checks['compact_switch_keeps_question_and_page'] = True
                 checks.update(native_entry=True,matched_original_page=True,evidence_overlay=True,
                     teacher_score_separate=True,other_inputs_preserved=True,diagnosis_recorded=True,
                     no_model_configuration_needed=True,actions_visible=True)

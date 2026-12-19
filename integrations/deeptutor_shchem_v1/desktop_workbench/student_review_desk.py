@@ -5,9 +5,9 @@ buttons call the facade. No new student store or automatic model requests.
 """
 from __future__ import annotations
 from copy import deepcopy
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMessageBox, QPushButton, QSplitter, QStackedWidget,
+    QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTabBar,
     QTabWidget, QVBoxLayout, QWidget)
 from ..desktop_review_evidence import review_counts, value
 from .components import page_scroll, set_status
@@ -18,6 +18,70 @@ _TEXT_FIELDS=('score_edit','score_reason','teacher_note')
 _CHOICE_FIELDS=('decision','result','primary_error','secondary_error','section')
 _SCORE_FIELDS=('score_edit','score_reason')
 _DIAG_FIELDS=('teacher_note',*_CHOICE_FIELDS)
+_COMPACT_STYLE = """
+QPushButton, QPushButton#QuietButton { padding: 3px 7px; min-height: 20px; }
+QComboBox, QLineEdit { padding-top: 3px; padding-bottom: 3px; min-height: 20px; }
+QTabBar::tab { padding: 5px 10px; }
+"""
+
+
+class _ReviewScroll(QScrollArea):
+    """Fit the controls or message to their text, scrolling only on overflow."""
+
+    def __init__(self, *controls, max_lines=None):
+        super().__init__()
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        for control in controls:
+            layout.addWidget(control)
+        self.setWidgetResizable(True)
+        self.setWidget(content)
+        self.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        # Only the message needs height-for-width. On the material selectors
+        # it would force the full wrapped height even when the canvas needs it.
+        if max_lines is not None:
+            policy.setHeightForWidth(True)
+            self.setMaximumHeight(max_lines * controls[0].fontMetrics().height())
+            self.verticalScrollBar().rangeChanged.connect(
+                lambda _, end: self.setFocusPolicy(
+                    Qt.FocusPolicy.StrongFocus if end else Qt.FocusPolicy.NoFocus))
+        self.setSizePolicy(policy)
+        self.setMinimumHeight(controls[0].minimumSizeHint().height())
+
+    def sizeHint(self):
+        return self.widget().sizeHint()
+
+    def heightForWidth(self, width):
+        return min(self.maximumHeight(), self.widget().heightForWidth(width))
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.LayoutRequest and watched is self.widget():
+            # The short loading notice becomes a wrapped message after the read.
+            self.updateGeometry()
+        return super().eventFilter(watched, event)
+
+
+class _PageSelectors(_ReviewScroll):
+    """Keep the page and its zoom toolbar reachable in both review desks."""
+
+    def __init__(self, viewer):
+        choices = (viewer.role, viewer.pages, viewer.location)
+        super().__init__(*choices, viewer.notice)
+        for choice in choices:
+            choice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            choice.installEventFilter(self)
+        viewer.layout().insertWidget(0, self)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Wheel and isinstance(watched, QComboBox) and self.verticalScrollBar().maximum():
+            event.ignore()  # Scrolling the selectors must not change the active page.
+            return True
+        return super().eventFilter(watched, event)
 
 
 def editor_values(editor):
@@ -48,34 +112,54 @@ class StudentReviewDesk(QDialog):
         self._editors={};self._tabs={};self._states=deepcopy(initial_edits or {});self._baselines={}
         self._current=None;self._busy=False;self._closed=False;self._write_count=0
         self._refresh_task=None;self._discarded=False;self._page_states={}
-        self.setWindowTitle('作答与评分 · 同屏批改');self.resize(1366,820);self.setMinimumSize(760,600)
+        self.setWindowTitle('作答与评分 · 同屏批改');self.resize(1366,820);self.setMinimumSize(360,360)
+        self.selectors=None
+        self._compact=False
         self.setModal(True)
         root=QVBoxLayout(self);root.setContentsMargins(16,12,16,12);root.setSpacing(10)
-        header=QLabel('作答与评分');header.setObjectName('PageTitle');root.addWidget(header)
-        self.identity=QLabel(f'{student_label}　·　作答保存时间 {str(value(summary,"created_at",""))[:16].replace("T"," ")}')
+        self.header=QLabel('作答与评分');self.header.setObjectName('PageTitle');root.addWidget(self.header)
+        saved_at=str(value(summary,'created_at',''))[:16].replace('T',' ')
+        self._short_identity=f'{student_label} · {saved_at}'
+        self._full_identity=f'{student_label}　·　作答保存时间 {saved_at}'
+        self.identity=QLabel(self._full_identity)
+        self.identity.setToolTip(self._full_identity)
         self.identity.setTextFormat(Qt.TextFormat.PlainText);self.identity.setWordWrap(True);root.addWidget(self.identity)
         top=QHBoxLayout()
         self.question=QComboBox();self.question.setAccessibleName('选择待复核题目');self.question.setMinimumWidth(0)
+        self.question.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
+        self.question.currentTextChanged.connect(self.question.setToolTip)
         self.previous=QPushButton('上一题');self.next=QPushButton('下一题')
         self.reload=QPushButton('刷新已存记录');self.reload.setObjectName('QuietButton')
+        self.reload.setAccessibleName('刷新已存记录')
         self.reload.setToolTip('重新读取已保存决定；保留本窗口未记录的输入。')
         top.addWidget(self.previous);top.addWidget(self.question,1);top.addWidget(self.next);top.addWidget(self.reload)
         root.addLayout(top)
         self.summary_label=QLabel();self.summary_label.setWordWrap(True);self.summary_label.setObjectName('MutedLabel')
         root.addWidget(self.summary_label)
+        self.pane_tabs=QTabBar()
+        self.pane_tabs.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.pane_tabs.setAccessibleName('切换原始材料和教师复核')
+        self.pane_tabs.addTab('题面与作答')
+        self.pane_tabs.addTab('评分与诊断')
+        self.pane_tabs.setExpanding(True)
+        self.pane_tabs.hide()
+        root.addWidget(self.pane_tabs)
         self.splitter=QSplitter(Qt.Orientation.Horizontal);self.splitter.setChildrenCollapsible(False)
         self.outline=QListWidget();self.outline.setMinimumWidth(140);self.outline.setMaximumWidth(230)
         self.outline.setAccessibleName('本次作答题目与复核进度')
         self.splitter.addWidget(self.outline)
         self.viewer=ReviewPageViewer(facade,tasks,summary);self.splitter.addWidget(self.viewer)
-        right=QWidget();right.setMinimumWidth(320);right_layout=QVBoxLayout(right);right_layout.setContentsMargins(0,0,0,0)
+        self.grading=QWidget();self.grading.setMinimumWidth(320)
+        right_layout=QVBoxLayout(self.grading);right_layout.setContentsMargins(0,0,0,0)
         self.editor_stack=QStackedWidget();right_layout.addWidget(self.editor_stack,1)
         self.score_button=QPushButton('记录本题评分');self.score_button.setAccessibleName('同屏记录本题教师评分')
         self.diagnosis_button=QPushButton('记录诊断');self.diagnosis_button.setObjectName('QuietButton')
         self.diagnosis_button.setAccessibleName('同屏记录本题诊断')
         actions=QHBoxLayout();actions.addWidget(self.score_button,1);actions.addWidget(self.diagnosis_button,1);right_layout.addLayout(actions)
-        self.splitter.addWidget(right);self.splitter.setSizes([180,610,500]);root.addWidget(self.splitter,1)
-        self.status=QLabel('原图在左，评分在右；切题保留输入，点击记录后才保存。')
+        self.splitter.addWidget(self.grading);self.splitter.setSizes([180,610,500]);root.addWidget(self.splitter,1)
+        self.pane_tabs.currentChanged.connect(self._show_panes)
+        self.status=QLabel('切题保留输入，点击记录后才保存。')
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True);self.status.setAccessibleName('同屏批改操作结果');root.addWidget(self.status)
         footer=QHBoxLayout()
         self.dirty_label=QLabel();self.dirty_label.setObjectName('MutedLabel');footer.addWidget(self.dirty_label,1)
@@ -168,7 +252,7 @@ class StudentReviewDesk(QDialog):
     def _update_status(self,*_):
         if self._closed:return
         dirty=set(self.dirty_keys());counts=review_counts(self.review)
-        self.summary_label.setText(f'本次 {counts["items"]} 项作答 · 已记录评分 {counts["scored"]} 项 · 未评分 {counts["unscored"]} 项。未评分不按0分计算。')
+        self.summary_label.setText(f'已评分 {counts["scored"]}/{counts["items"]} · 未评分 {counts["unscored"]} 项不按 0 分计算。')
         self.dirty_label.setText(f'{len(dirty)}题有未记录输入' if dirty else '当前没有未记录输入')
         for i,(key,item) in enumerate(self._items.items()):
             score=value(item,'latest_teacher_score')
@@ -177,11 +261,12 @@ class StudentReviewDesk(QDialog):
             self.question.setItemText(i,text)
             self.outline.item(i).setText(text)
         editor=self._editors.get(self._current)
+        # Restore the stack first. A disabled ancestor masks a newly eligible diagnosis.
+        for control in (self.question,self.outline,self.reload,self.editor_stack):control.setEnabled(not self._busy)
         self.score_button.setEnabled(bool(editor) and not self._busy)
         self.diagnosis_button.setEnabled(bool(editor and editor.record_diagnosis_button.isEnabled()) and not self._busy)
         self.previous.setEnabled(not self._busy and self.question.currentIndex()>0)
         self.next.setEnabled(not self._busy and 0<=self.question.currentIndex()<self.question.count()-1)
-        for control in (self.question,self.outline,self.reload,self.editor_stack):control.setEnabled(not self._busy)
 
     def _emit(self,kind):
         editor=self._editors.get(self._current)
@@ -262,6 +347,57 @@ class StudentReviewDesk(QDialog):
         if not self._closed and not self._allow_close():event.ignore();return
         self._closed=True;self.viewer.stop();super().closeEvent(event)
 
-    def resizeEvent(self,event):
+    def showEvent(self, event):
+        # The student page can request 800 x 700 even in a smaller workbench.
+        # Bound only the initial dialog, leaving subsequent resizing to the user.
+        if self.isWindow() and self.selectors is None:
+            self.selectors = _PageSelectors(self.viewer)
+            QWidget.setTabOrder(self.outline, self.viewer.role)
+            QWidget.setTabOrder(self.viewer.role, self.viewer.pages)
+            QWidget.setTabOrder(self.viewer.pages, self.viewer.location)
+            QWidget.setTabOrder(self.viewer.location, self.viewer.view)
+            # A long failure message must not push the canvas behind its toolbar.
+            index = self.layout().indexOf(self.status)
+            self.status_area = _ReviewScroll(self.status, max_lines=2)
+            self.layout().insertWidget(index, self.status_area)
+            parent = self.parentWidget()
+            available = (parent or self).screen().availableGeometry().size()
+            limit = available - QSize(16, 40)
+            if parent is not None:
+                limit = limit.boundedTo(parent.window().size())
+            self.resize(self.size().boundedTo(limit))
+        super().showEvent(event)
+
+    def _show_panes(self):
+        # Keep both splitter children alive, including zoom, focusable form
+        # controls, the selected suggestion tab and any in-flight page read.
+        both = self.pane_tabs.isHidden()
+        self.viewer.setVisible(both or self.pane_tabs.currentIndex() == 0)
+        self.grading.setVisible(both or self.pane_tabs.currentIndex() == 1)
+
+    def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.outline.setVisible(event.size().width()>=1100)
+        width, height = event.size().width(), event.size().height()
+        self.outline.setVisible(width >= 1100)
+        if not self.isWindow():  # The batch reviewer supplies its own header and sizing.
+            return
+        compact = width < 760 or height < 720
+        if compact != self._compact:
+            self._compact = compact
+            self.setStyleSheet(_COMPACT_STYLE if compact else '')
+            self.layout().setContentsMargins(*((8, 6, 8, 6) if compact else (16, 12, 16, 12)))
+            self.layout().setSpacing(4 if compact else 10)
+            self.header.setVisible(not compact)
+            self.identity.setText(self._short_identity if compact else self._full_identity)
+            self.reload.setText('刷新' if compact else '刷新已存记录')
+            self.viewer.layout().setSpacing(4 if compact else 8)
+            self.viewer.view.setMinimumHeight(90 if compact else 200)
+        self.summary_label.setVisible(height >= 480)
+        narrow = width < 680
+        if narrow != self.pane_tabs.isVisibleTo(self):
+            if narrow and self.grading.isAncestorOf(self.focusWidget()):
+                self.pane_tabs.setCurrentIndex(1)
+            elif narrow and self.viewer.isAncestorOf(self.focusWidget()):
+                self.pane_tabs.setCurrentIndex(0)
+            self.pane_tabs.setVisible(narrow)
+            self._show_panes()
