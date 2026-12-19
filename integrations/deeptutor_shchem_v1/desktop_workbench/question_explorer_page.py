@@ -6,19 +6,62 @@ from collections.abc import Mapping
 from copy import deepcopy
 from time import perf_counter
 
-from PySide6.QtCore import Qt, QTimer, Signal, QSignalBlocker, QEvent
-from PySide6.QtWidgets import (QApplication, QBoxLayout, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLineEdit,
-    QPushButton, QScrollArea, QSizePolicy, QSplitter, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QApplication,
+    QBoxLayout,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLayout,
+    QLineEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSplitter,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
-from ..desktop_question_explorer import PERSONAL_LANES, core_results, entry_is_selected
 from ..desktop_explorer_index import PersonalCatalogSession, check_cancelled
+from ..desktop_question_explorer import PERSONAL_LANES, core_results, entry_is_selected
 from ..desktop_unified_question_search import LANES as UNIFIED_SOURCES
 from ..reader_cancellation import publication_guard
-from .components import CardFrame
-from .explorer_reader import PersonalQuestionReader, text_label
+from .components import CardFrame, page_scroll
 from .explorer_basket import ExplorerBasketDialog
+from .explorer_reader import PersonalQuestionReader, text_label
 from .library_detail import LibraryDetailDialog
 from .word_question_filter_panel import _Flow
+
+
+class _FilterChip(QPushButton):
+    """Keep the remove affordance in view even for very long source names."""
+
+    def __init__(self, title):
+        super().__init__()
+        self.title = title
+        self.setObjectName("ExplorerFilterChip")
+        self.setToolTip(title)
+        self.setAccessibleName("移除筛选条件 " + title)
+        self.setText(title.replace("&", "&&") + "  ×")
+
+    def minimumSizeHint(self):
+        return QSize(0, super().minimumSizeHint().height())
+
+    def sizeHint(self):
+        size = super().sizeHint()
+        size.setWidth(self.fontMetrics().horizontalAdvance(self.title + "  ×") + 22)
+        return size
+
+    def resizeEvent(self, event):
+        metrics = self.fontMetrics()
+        available = max(1, event.size().width() - 22 - metrics.horizontalAdvance("  ×"))
+        title = metrics.elidedText(self.title, Qt.TextElideMode.ElideRight, available)
+        self.setText(title.replace("&", "&&") + "  ×")
+        super().resizeEvent(event)
 
 
 class QuestionCard(CardFrame):
@@ -40,8 +83,10 @@ class QuestionCard(CardFrame):
         self.excerpt = text_label(entry["excerpt"] or "点击展开，查看完整题面和公共材料。", "ExplorerExcerpt")
         self.root.addWidget(self.excerpt)
         self.reader_host = QWidget()
+        self.reader_host.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.reader_layout = QVBoxLayout(self.reader_host)
         self.reader_layout.setContentsMargins(0, 0, 0, 0)
+        self.reader_tabs = None
         self.reader_host.hide()
         self.root.addWidget(self.reader_host)
         self.note = text_label("", "MutedLabel")
@@ -73,12 +118,36 @@ class QuestionCard(CardFrame):
             self.setMinimumHeight(height)
 
     def resizeEvent(self, event):
-        direction = (QBoxLayout.Direction.TopToBottom if event.size().width() < 400
+        compact = event.size().width() < 400
+        direction = (QBoxLayout.Direction.TopToBottom if compact
                      else QBoxLayout.Direction.LeftToRight)
+        self.root.setContentsMargins(*((10, 10, 10, 10) if compact else (20, 16, 20, 16)))
+        self.root.setSpacing(6 if compact else 10)
         if self.actions.direction() != direction:
             self.actions.setDirection(direction)
+        self.fit_tabs()
         self._height_timer.start(0)
         super().resizeEvent(event)
+
+    def fit_tabs(self):
+        if self.reader_tabs is None:
+            return
+        tabs = self.reader_tabs
+        personal = self.entry["lane"] in PERSONAL_LANES
+        labels = ("题面", "答案") if personal else ("题面", "答案", "来源")
+        compact = self.width() < 340
+        for index, short in enumerate(labels):
+            if not tabs.tabToolTip(index):
+                tabs.setTabToolTip(index, tabs.tabText(index))
+            tabs.setTabText(index, short if compact else tabs.tabToolTip(index))
+        if not personal:
+            # Embedded original-paper cards have another pair of margins.
+            # Leave room for the source-image and answer-image actions.
+            for card in tabs.findChildren(CardFrame):
+                if card.property("semanticRole") in {
+                    "LibrarySharedContextCard", "LibraryAtomicPartCard", "LibraryAnswerPartCard"
+                }:
+                    card.layout().setContentsMargins(*((6, 10, 6, 10) if compact else (16, 14, 16, 14)))
 
 
 class QuestionExplorerPage(QWidget):
@@ -128,6 +197,8 @@ class QuestionExplorerPage(QWidget):
         self._closed = False
         self._adding = set()
         self._basket_tasks = {}
+        self._last_request = None
+        self._last_summary = ""
         cancellation = getattr(tasks, "task_cancelled", None)
         if hasattr(cancellation, "connect"):
             cancellation.connect(self._cancelled_task)
@@ -137,7 +208,11 @@ class QuestionExplorerPage(QWidget):
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(160)
         self._search_timer.timeout.connect(self.search)
+        self._narrow = self._mobile = False
         root = QVBoxLayout(self)
+        # Let the first resize select the compact layout before Qt applies
+        # the combined minimum width of the desktop header and sidebar.
+        root.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         root.setContentsMargins(20, 18, 20, 12)
         root.setSpacing(12)
         heading = QHBoxLayout()
@@ -145,24 +220,39 @@ class QuestionExplorerPage(QWidget):
         self.page_heading.setWordWrap(False)
         self.page_heading.setFixedHeight(40)
         heading.addWidget(self.page_heading, 1)
+        self.filter_toggle = QPushButton("来源与筛选")
+        self.filter_toggle.setObjectName("QuietButton")
+        self.filter_toggle.setAccessibleName("切换资料来源、标签筛选与检索结果")
+        self.filter_toggle.setCheckable(True)
+        self.filter_toggle.hide()
+        self.filter_toggle.toggled.connect(self._show_filters)
+        heading.addWidget(self.filter_toggle)
+        self.tools = QWidget()
+        self.tool_row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self.tools)
+        self.tool_row.setContentsMargins(0, 0, 0, 0)
         self.handout_materials_button = QPushButton("讲义选材…")
         self.handout_materials_button.setObjectName("PrimaryAction")
         self.handout_materials_button.setAccessibleName("选一份讲义的知识、原图与完整题加入当前备课")
         self.handout_materials_button.clicked.connect(self.open_handout_materials)
-        heading.addWidget(self.handout_materials_button)
+        self.tool_row.addWidget(self.handout_materials_button)
+        self.heading = heading
+        heading.addWidget(self.tools)
         self.basket_button = QPushButton("选题篮  0")
         self.basket_button.setObjectName("ExplorerBasketButton")
         self.basket_button.clicked.connect(self.open_basket)
-        heading.addWidget(self.basket_button)
+        self.view_basket = QPushButton("查看选题篮")
+        self.view_basket.setObjectName("QuietButton")
+        self.view_basket.clicked.connect(self.open_basket)
+        heading.addWidget(self.view_basket)
         root.addLayout(heading)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
         self.sidebar = QFrame()
-        self.sidebar.setObjectName("ExplorerSidebar")
         self.sidebar.setMinimumWidth(0)
-        side = QVBoxLayout(self.sidebar)
+        self.side = side = QVBoxLayout(self.sidebar)
         side.setContentsMargins(12, 14, 12, 12)
-        side.addWidget(text_label("标签筛选", "CardTitle"))
+        self.side_title = text_label("来源与筛选", "CardTitle")
+        side.addWidget(self.side_title)
         self.scope = QComboBox()
         for label, lane in (("核心原卷题库", "master"), ("已细分原卷题", "wave1"),
                             ("公众号补充题", "supplemental"), ("本地 Word 题库", "word_native"),
@@ -187,7 +277,7 @@ class QuestionExplorerPage(QWidget):
             saved_index = self.scope.findData(saved_lane)
             if saved_index >= 0:
                 self.scope.setCurrentIndex(saved_index)
-        except (AttributeError, TypeError, ValueError, RuntimeError):
+        except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
             pass  # No preference must not stop the reader opening.
         self.scope.setAccessibleName("选题来源")
         side.addWidget(self.scope)
@@ -215,10 +305,18 @@ class QuestionExplorerPage(QWidget):
         self.knowledge_mode.setAccessibleName("统一知识点匹配方式")
         self.knowledge_mode.currentIndexChanged.connect(self.unified_sources_changed)
         source_layout.addWidget(self.knowledge_mode)
-        self.source_box.setVisible(self.scope.currentData() == "unified")
         side.addWidget(self.source_box)
         self.filter_hint = text_label("同类标签多选取并集，不同类同时满足。", "MutedLabel")
         side.addWidget(self.filter_hint)
+        self.facet_query = QLineEdit()
+        self.facet_query.setPlaceholderText("查找标签或教材章节")
+        self.facet_query.setAccessibleName("在当前筛选目录内查找，不改变已选条件")
+        self.facet_query.setClearButtonEnabled(True)
+        self.facet_query.textChanged.connect(self._filter_tree)
+        side.addWidget(self.facet_query)
+        self.no_facets = text_label("未找到标签或章节，试试更短的词。", "MutedLabel")
+        self.no_facets.hide()
+        side.addWidget(self.no_facets)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setObjectName("ExplorerFacetTree")
@@ -241,23 +339,26 @@ class QuestionExplorerPage(QWidget):
         self.diagnostics_button.setToolTip("仅复制最近一次目录、筛选和题图耗时，不含题面、关键词或路径。")
         self.diagnostics_button.clicked.connect(self.copy_load_metrics)
         side.addWidget(self.diagnostics_button)
-        self.splitter.addWidget(self.sidebar)
-        right = QWidget()
+        self.side_scroll = page_scroll(self.sidebar)
+        self.side_scroll.setObjectName("ExplorerFilterScroll")
+        self.sidebar.setObjectName("ExplorerSidebar")
+        self.sidebar.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self.side_scroll.setAccessibleName("资料来源、筛选目录与选题工具")
+        self.splitter.addWidget(self.side_scroll)
+        self.results = right = QWidget()
         right.setMinimumWidth(0)
         work = QVBoxLayout(right)
         work.setContentsMargins(8, 0, 0, 0)
         work.setSpacing(10)
         self.search_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.filter_toggle = QPushButton("标签")
-        self.filter_toggle.setObjectName("QuietButton")
-        self.filter_toggle.setVisible(False)
-        self.filter_toggle.clicked.connect(lambda: self.sidebar.setVisible(not self.sidebar.isVisible()))
+        keywords = QHBoxLayout()
         self.query = QLineEdit()
         self.query.setPlaceholderText("检索知识点、题面内容或来源；答案不参与匹配")
         self.query.setClearButtonEnabled(True)
         self.query.setAccessibleName("题目关键词")
+        self.query.setToolTip(self.query.placeholderText())
         self.query.returnPressed.connect(self.search)
-        self.query.textChanged.connect(self.unified_query_changed)
+        self.query.textChanged.connect(self._query_changed)
         self.search_button = QPushButton("搜索题目")
         self.search_button.clicked.connect(self.search)
         self.word_composition_button = QPushButton("选完整题加入课件…")
@@ -265,22 +366,22 @@ class QuestionExplorerPage(QWidget):
         self.word_composition_button.setAccessibleName("从本地Word题库选完整题加入当前课件")
         self.word_composition_button.setToolTip("阅读并勾选完整题，预览后把题面、原图与教师答案加入当前课件素材。")
         self.word_composition_button.clicked.connect(lambda: self.open_advanced(composition=True))
-        for widget, stretch in ((self.filter_toggle, 0), (self.query, 1), (self.search_button, 0)):
-            self.search_row.addWidget(widget, stretch)
-        self.search_row.addWidget(self.word_composition_button)
+        self.tool_row.addWidget(self.word_composition_button)
+        keywords.addWidget(self.query, 1)
+        keywords.addWidget(self.search_button)
+        self.search_row.addLayout(keywords, 1)
+        bar = QHBoxLayout()
+        self.search_row.addLayout(bar)
         work.addLayout(self.search_row)
-        chips_row = QHBoxLayout()
-        self.chip_body = QWidget()
-        self.chips = _Flow(self.chip_body)
-        chips_row.addWidget(self.chip_body, 1)
         self.clear_button = QPushButton("清空条件")
         self.clear_button.setObjectName("QuietButton")
         self.clear_button.clicked.connect(self.clear_filters)
-        chips_row.addWidget(self.clear_button)
-        work.addLayout(chips_row)
-        bar = QHBoxLayout()
-        self.result_summary = text_label("正在连接本地目录…")
-        bar.addWidget(self.result_summary, 1)
+        bar.addWidget(self.clear_button)
+        self.stop_button = QPushButton("停止筛选")
+        self.stop_button.setObjectName("QuietButton")
+        self.stop_button.clicked.connect(self._stop_search)
+        self.stop_button.hide()
+        bar.addWidget(self.stop_button)
         self.previous = QPushButton("上一页")
         self.next = QPushButton("下一页")
         self.previous.setObjectName("QuietButton")
@@ -289,7 +390,6 @@ class QuestionExplorerPage(QWidget):
         self.next.clicked.connect(lambda: self.turn_page(1))
         bar.addWidget(self.previous)
         bar.addWidget(self.next)
-        work.addLayout(bar)
         self.scroll = QScrollArea()
         self.scroll.setObjectName("PageScroll")
         self.scroll.setWidgetResizable(True)
@@ -298,9 +398,21 @@ class QuestionExplorerPage(QWidget):
         self.scroll.verticalScrollBar().actionTriggered.connect(self._cancel_reading_restore)
         self.scroll.verticalScrollBar().sliderPressed.connect(self._cancel_reading_restore)
         self.list_body = QWidget()
-        self.list_layout = QVBoxLayout(self.list_body)
-        self.list_layout.setContentsMargins(0, 0, 4, 0)
+        self.list_body.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        # Task instructions, selected tags and source-specific counts can all
+        # wrap to many lines. Keep them with the results, outside the fixed bar.
+        self.content = QVBoxLayout(self.list_body)
+        self.content.setContentsMargins(0, 0, 4, 0)
+        self.content.setSpacing(8)
+        self.content.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.chip_body = QWidget()
+        self.chips = _Flow(self.chip_body)
+        self.content.addWidget(self.chip_body)
+        self.result_summary = text_label("正在连接本地目录…")
+        self.content.addWidget(self.result_summary)
+        self.list_layout = QVBoxLayout()
         self.list_layout.setSpacing(12)
+        self.content.addLayout(self.list_layout, 1)
         self.scroll.setWidget(self.list_body)
         work.addWidget(self.scroll, 1)
         self.splitter.addWidget(right)
@@ -315,21 +427,85 @@ class QuestionExplorerPage(QWidget):
         footer.setContentsMargins(16, 10, 16, 10)
         self.basket_label = text_label("当前未选题")
         footer.addWidget(self.basket_label, 1)
-        self.view_basket = QPushButton("查看选题篮")
-        self.view_basket.setObjectName("QuietButton")
-        self.view_basket.clicked.connect(self.open_basket)
+        self.retry_basket = QPushButton("重读题篮")
+        self.retry_basket.setObjectName("QuietButton")
+        self.retry_basket.clicked.connect(self._retry_basket)
+        self.retry_basket.hide()
         self.preview_button = QPushButton("预览试卷排版")
-        self.preview_button.clicked.connect(self.preview_requested)
-        footer.addWidget(self.view_basket)
+        self.preview_button.clicked.connect(self._preview_basket)
+        footer.addWidget(self.basket_button)
+        footer.addWidget(self.retry_basket)
         footer.addWidget(self.preview_button)
         root.addWidget(self.footer)
         self.scope.currentIndexChanged.connect(self.scope_changed)
         self.tree.itemChanged.connect(self.facet_changed)
         self.tree.itemClicked.connect(self.curriculum_clicked)
         self.refresh_basket()
-        self.advanced_button.setText("题图与标签管理" if self.scope.currentData() == "visual_native" else "Word原文与标签管理")
-        self.word_composition_button.setVisible(self.scope.currentData() == "word_native")
-        self.advanced_button.setVisible(self.scope.currentData() != "unified")
+        self._sync_source_controls()
+
+    def minimumSizeHint(self):
+        return QSize(0, 0)
+
+    def _show_filters(self, checked):
+        opened = self._narrow and checked
+        self.filter_toggle.setText("查看结果" if opened else "来源与筛选")
+        self.side_scroll.setVisible(not self._narrow or opened)
+        self.results.setVisible(not opened)
+        self.footer.setVisible(not opened)
+        if opened:
+            self.side_scroll.verticalScrollBar().setValue(0)
+            self.scope.setFocus()
+
+    def _choose_sources(self):
+        if self._narrow:
+            self.filter_toggle.setChecked(True)
+        self.side_scroll.verticalScrollBar().setValue(0)
+        self.scope.setFocus()
+
+    def _fit_practice_context(self):
+        # The window inserts this bar only after approving an exam handoff.
+        # Keep its original widgets and signal connections, including return.
+        context = getattr(self, "exam_context", None)
+        if context is None or self.content.indexOf(context) >= 0:
+            return
+        self.layout().removeWidget(context)
+        row = context.layout()
+        row.setContentsMargins(0, 0, 0, 0)
+        self.exam_context_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        row.setDirection(QBoxLayout.Direction.TopToBottom if self._mobile
+                         else QBoxLayout.Direction.LeftToRight)
+        self.content.insertWidget(0, context)
+        context.show()
+
+    def _set_loading(self, loading):
+        self._loading = loading
+        if not loading:
+            self._search_task = None
+        self.stop_button.setVisible(loading)
+        self.previous.setVisible(not loading)
+        self.next.setVisible(not loading)
+
+    def _reset_results(self, *, loading=False):
+        """Retire the old request before cancellation can deliver any callbacks."""
+        self._epoch += 1
+        self._search_timer.stop()
+        self._cancel_reading_restore()
+        self._cancel_search_task()
+        self.close_reader()
+        self._clear_cards()
+        self._unified_version = None
+        self._last_request = None
+        self._next_cursor = None
+        self._set_loading(loading)
+        self.previous.setEnabled(False)
+        self.next.setEnabled(False)
+
+    def _stop_search(self):
+        if self._loading and self._search_task:
+            task = self._search_task
+            # Invalidate before cancel(), which may emit synchronously.
+            self._cancelled_task(task)
+            self.tasks.cancel(task)
 
     def showEvent(self, event):
         self._check_maintenance_epoch()
@@ -347,17 +523,19 @@ class QuestionExplorerPage(QWidget):
 
     def invalidate_catalogs(self):
         """Imports invalidate snapshots, including a cancelled cold reader."""
-        position = self._reading_position() if self.isVisible() and self._started else None
+        refresh = self.isVisible() and self._started
+        position = (self._reading_position() if refresh and self.cards
+                    and self._last_request == self._reading_context() else None)
         self._catalogs.clear()
         self._sessions.clear()
         self._base_facets = {}
         invalidate = getattr(self.facade, "invalidate_unified_question_search", None)
         if callable(invalidate):
             invalidate()
-        self._unified_version = None
-        if position is not None:
+        if refresh:
             self.reload(reading_position=position)
         else:
+            self._reset_results()
             self._needs_reload = True
 
     def _current_maintenance_epoch(self):
@@ -377,17 +555,9 @@ class QuestionExplorerPage(QWidget):
         self._sessions.pop("word_native", None)
         if self.scope.currentData() == "word_native" or (
                 self.scope.currentData() == "unified" and set(self.selected_sources()).intersection(PERSONAL_LANES)):
-            self._epoch += 1
-            self._loading = False
-            self._search_timer.stop()
-            self.close_reader()
-            self._clear_cards()
-            self._entries = []
+            self._reset_results()
             self._base_facets = {}
-            self._unified_version = None
             self._needs_reload = True
-            self.previous.setEnabled(False)
-            self.next.setEnabled(False)
             self.result_summary.setText("缓存已清理 · 需重新读取；筛选条件与题篮保留")
 
     def _reading_context(self):
@@ -397,11 +567,17 @@ class QuestionExplorerPage(QWidget):
                 self.selected_sources() if self.scope.currentData() == "unified" else (),
                 self.knowledge_mode.currentData())
 
+    @staticmethod
+    def _reading_key(entry):
+        # A single-source position is scoped by _reading_context already.
+        # Unified results carry a distinct identity for each source.
+        return entry.get("entry_id") or entry["key"]
+
     def _reading_position(self):
         value = self.scroll.verticalScrollBar().value()
         anchor = next((card for card in self.cards if card.geometry().bottom() >= value), None)
         return {"context": self._reading_context(), "value": value,
-                "key": self._entry_identity(anchor.entry) if anchor is not None else None,
+                "key": self._reading_key(anchor.entry) if anchor is not None else None,
                 "offset": value - anchor.geometry().top() if anchor is not None else 0}
 
     def _restore_reading_position(self, position, epoch, *, layout_ready=False):
@@ -420,7 +596,7 @@ class QuestionExplorerPage(QWidget):
             QTimer.singleShot(0, self, lambda: self._restore_reading_position(
                 position, epoch, layout_ready=True))
             return
-        anchor = next((card for card in self.cards if self._entry_identity(card.entry) == position["key"]), None)
+        anchor = next((card for card in self.cards if self._reading_key(card.entry) == position["key"]), None)
         value = anchor.geometry().top() + position["offset"] if anchor is not None else position["value"]
         self.scroll.verticalScrollBar().setValue(value)
         self._reading_restore = None
@@ -430,14 +606,13 @@ class QuestionExplorerPage(QWidget):
         self._reading_restore_epoch = None
         self._reading_restore_context = None
 
-    def _queue_reading_restore(self, *, reader_failed=False):
+    def _queue_reading_restore(self):
         pending = self._reading_restore
         if pending is None:
             return
         epoch, position = pending
-        if (not reader_failed and self._active_card is not None
-                and self._active_card.entry["lane"] not in PERSONAL_LANES and self._reader is None):
-            return  # The deferred original-paper reader will change card height.
+        if self._active_card is not None and self._reader is None:
+            return  # Deferred original-paper and lightweight Word readers change card height.
         QTimer.singleShot(0, self, lambda: self._restore_reading_position(position, epoch))
 
     def copy_load_metrics(self):
@@ -469,9 +644,11 @@ class QuestionExplorerPage(QWidget):
             self._adding.discard(identity)
             self.refresh_basket()
         if task_id == self._search_task and self._loading:
-            self._loading = False
-            self._search_task = None
+            self._epoch += 1
+            self._set_loading(False)
             self.result_summary.setText("已停止筛选，可修改条件后重新搜索。")
+        if task_id == self._detail_task and self._active_card is not None and self._reader is None:
+            self._detail_failed(self._reader_epoch, self._active_card, "已停止读取，可重新展开题面。")
 
     def search_from_home(self, query):
         """A desk search is temporary. Do not rewrite saved practice conditions."""
@@ -496,25 +673,34 @@ class QuestionExplorerPage(QWidget):
             return
         self._save_search_preferences()
         self._base_facets = {}
-        self._unified_conditions_changed()
+        self._schedule_search()
         self._render_tree()
 
-    def unified_query_changed(self, *_):
+    def _query_changed(self, *_):
         if self.scope.currentData() == "unified":
-            self._unified_conditions_changed()
+            self._schedule_search()
+            return
+        # A single-source query is submitted explicitly. Keep a completed
+        # reading position while typing, but never select under a new keyword.
+        if self._last_request is None:
+            return
+        current = self._last_request == self._reading_context()
+        if current and (self._loading or not self.cards):
+            return
+        if not current:
+            self._cancel_reading_restore()
+            if self._loading or not self.cards:
+                self._reset_results()
+            elif self._detail_task is not None:
+                self.close_reader()
+        for card in self.cards:
+            card.setEnabled(current)
+        self.result_summary.setText(self._last_summary if current else "关键词已修改，请按回车或点击搜索。")
 
-    def _unified_conditions_changed(self):
+    def _schedule_search(self):
         # A delayed search must not leave the previous request publishable or
         # its reader selectable during the debounce interval.
-        self._epoch += 1
-        if self._search_task:
-            self.tasks.cancel(self._search_task)
-        self._loading = False
-        self.close_reader()
-        self._clear_cards()
-        self._unified_version = None
-        self.previous.setEnabled(False)
-        self.next.setEnabled(False)
+        self._reset_results()
         if self._started:
             self.result_summary.setText("检索条件已更新，正在等待重新检索…")
             self._search_timer.start()
@@ -538,6 +724,8 @@ class QuestionExplorerPage(QWidget):
             return False
         # Validation completes before touching the previous search or task.
         self._search_timer.stop()
+        self.filter_toggle.setChecked(False)
+        self.facet_query.clear()
         with QSignalBlocker(self.scope):
             self.scope.setCurrentIndex(self.scope.findData("unified"))
         for lane, box in self.source_checks.items():
@@ -554,9 +742,7 @@ class QuestionExplorerPage(QWidget):
         self._base_facets = {}
         self._page, self._cursors = 0, [None]
         self._unified_version = None
-        self.source_box.show()
-        self.advanced_button.hide()
-        self.word_composition_button.hide()
+        self._sync_source_controls()
         self._render_tree()
         self._render_chips()
         return True
@@ -576,14 +762,8 @@ class QuestionExplorerPage(QWidget):
             return False
 
     def _reject_stale_unified(self):
-        self._epoch += 1
-        self._loading = False
-        self.close_reader()
-        self._clear_cards()
-        self._unified_version = None
+        self._reset_results()
         self._needs_reload = True
-        self.previous.setEnabled(False)
-        self.next.setEnabled(False)
         self.result_summary.setText("来源或缓存版本已改变 · 请重新检索；当前条件、复练任务与题篮保留")
 
     def _save_search_preferences(self):
@@ -602,16 +782,20 @@ class QuestionExplorerPage(QWidget):
         except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
             self.scope.setToolTip("来源选择未能保存；当前找题仍可继续。")
 
-    def scope_changed(self, *_):
+    def _sync_source_controls(self):
         lane = self.scope.currentData()
+        self.advanced_button.setText("题图与标签管理" if lane == "visual_native" else "Word原文与标签管理")
+        self.word_composition_button.setVisible(lane == "word_native")
+        self.source_box.setVisible(lane == "unified")
+        self.advanced_button.setVisible(lane != "unified")
+
+    def scope_changed(self, *_):
+        self.facet_query.clear()
         self._save_search_preferences()
         self.filters, self.curriculum, self._base_facets = {}, {}, {}
         self._unified_version = None
         self._page, self._cursors = 0, [None]
-        self.advanced_button.setText('题图与标签管理' if self.scope.currentData() == "visual_native" else "Word原文与标签管理")
-        self.word_composition_button.setVisible(lane == "word_native")
-        self.source_box.setVisible(lane == "unified")
-        self.advanced_button.setVisible(lane != "unified")
+        self._sync_source_controls()
         self._render_tree()
         if self._started:
             self.search()
@@ -621,6 +805,7 @@ class QuestionExplorerPage(QWidget):
         index = self.scope.findData("word_native")
         if index < 0 or self._closed:
             return
+        self.filter_toggle.setChecked(False)
         self.query.clear()
         # Reset once even if Word was already selected. Old keyword, chapter
         # and tag filters must not hide the just-imported local material.
@@ -657,27 +842,27 @@ class QuestionExplorerPage(QWidget):
             self._curriculum_catalog = value
             self._render_tree()
 
+    def _cancel_search_task(self):
+        task, self._search_task = self._search_task, None
+        if task:
+            self.tasks.cancel(task)
+
     def search(self, *_args, reset=True, reading_position=None):
         if self._closed:
             return
+        self._fit_practice_context()
         self._check_maintenance_epoch()
         self._needs_reload = False
-        self._search_timer.stop()
-        self._cancel_reading_restore()
         if reset:
             self._page, self._cursors = 0, [None]
-        self._epoch += 1
+        self._reset_results(loading=True)
         epoch = self._epoch
-        if self._search_task:
-            self.tasks.cancel(self._search_task)
-        self.close_reader()
-        self._clear_cards()
-        self._loading = True
-        self.previous.setEnabled(False)
-        self.next.setEnabled(False)
+        self._last_request = self._reading_context()
+        self.scroll.verticalScrollBar().setValue(0)
         self.result_summary.setText("正在筛选本地题目…")
         self._render_chips()
         lane, query, page = self.scope.currentData(), self.query.text().strip(), self._page
+        page_size = self.PAGE_SIZE
         maintenance_epoch = self._current_maintenance_epoch()
         selection = {key: sorted(values) for key, values in self.filters.items() if values}
         selector = dict(self.curriculum)
@@ -695,7 +880,7 @@ class QuestionExplorerPage(QWidget):
             if lane == "unified":
                 value = self.facade.search_unified_questions(lanes=sources, query=query,
                     filters=selection, curriculum=selector or None, cursor=cursor,
-                    limit=self.PAGE_SIZE, progress=report, cancelled=cancelled)
+                    limit=page_size, progress=report, cancelled=cancelled)
                 check_cancelled(cancelled)
                 value["performance"] = {"catalog_and_query_ms": round((perf_counter() - read_started) * 1000, 2)}
                 return value, None
@@ -705,10 +890,16 @@ class QuestionExplorerPage(QWidget):
                 else:
                     loader = self.facade.personal_visual_questions
                 index, metrics = session.get(loader, cancelled=cancelled)
-                value = index.search(selection, query, page, self.PAGE_SIZE, cancelled=cancelled)
+                value = index.search(selection, query, page, page_size, cancelled=cancelled)
+                # An import can remove the page the teacher was reading.
+                # Resolve the nearest live page on this same indexed snapshot.
+                if page and not value["entries"]:
+                    last = max(0, (value["total"] - 1) // page_size)
+                    value = index.search(selection, query, last, page_size, cancelled=cancelled)
+                    value["restored_page"] = last
                 value["performance"].update(metrics)
                 return value, index.catalog
-            kwargs = dict(scope=lane, query=query, limit=self.PAGE_SIZE)
+            kwargs = {"scope": lane, "query": query, "limit": page_size}
             if selection:
                 kwargs["filters"] = selection
             if cursor:
@@ -719,7 +910,7 @@ class QuestionExplorerPage(QWidget):
             value["performance"] = {"catalog_and_query_ms": round((perf_counter() - read_started) * 1000, 2)}
             return value, None
         def done(result):
-            if self._closed or epoch != self._epoch:
+            if self._closed or epoch != self._epoch or not self._loading:
                 return
             if lane == "word_native" and maintenance_epoch != self._current_maintenance_epoch():
                 self.invalidate_cache_projection()
@@ -734,9 +925,13 @@ class QuestionExplorerPage(QWidget):
                 return
             if catalog is not None:
                 self._catalogs[lane] = catalog
+                if "restored_page" in value:
+                    self._page = value["restored_page"]
+                    self._cursors = self._cursors[:self._page + 1]
+                    self._last_request = self._reading_context()
             display_started = perf_counter()
             self._apply(value)
-            if reading_position is not None:
+            if reading_position is not None and reading_position["context"] == self._reading_context():
                 self._reading_restore_epoch = epoch
                 self._reading_restore_context = reading_position["context"]
                 self._reading_restore = (epoch, reading_position)
@@ -746,9 +941,14 @@ class QuestionExplorerPage(QWidget):
                 "card_setup_ms": round((perf_counter() - display_started) * 1000, 2),
                 "request_to_cards_ms": round((perf_counter() - started) * 1000, 2),
                 "scope": "当前目录快照及卡片建立；题图读取另计，不等于全屏绘制或网络计时。"}
-        self._search_task = self.tasks.submit_progress("筛选题目", run, on_success=done,
-            on_failure=lambda message: self.failed(epoch, message),
-            on_progress=lambda value: self._search_progress(epoch, value))
+        try:
+            task = self.tasks.submit_progress("筛选题目", run, on_success=done,
+                on_failure=lambda message: self.failed(epoch, message),
+                on_progress=lambda value: self._search_progress(epoch, value))
+            if self._loading and epoch == self._epoch:
+                self._search_task = task
+        except RuntimeError:
+            self.failed(epoch, "筛选任务未能启动，请稍后重试。")
 
     def _search_progress(self, epoch, value):
         if self._closed or epoch != self._epoch or not self._loading:
@@ -757,11 +957,14 @@ class QuestionExplorerPage(QWidget):
             self.result_summary.setText(str(value["message"]))
 
     def failed(self, epoch, message):
-        if self._closed or epoch != self._epoch:
+        if self._closed or epoch != self._epoch or not self._loading:
             return
-        self._loading = False
+        self._set_loading(False)
         self.result_summary.setText("本次目录未能读取")
-        self.list_layout.addWidget(text_label(str(message) + "\n可切换左侧资料来源，或导入后点击重新读取。原题篮保持不变。", "StatusAttention"))
+        self.list_layout.addWidget(text_label(str(message) + "\n可重读目录或切换资料来源，原题篮保持不变。", "StatusAttention"))
+        retry = QPushButton("重新读取目录")
+        retry.clicked.connect(self.reload)
+        self.list_layout.addWidget(retry)
         self.list_layout.addWidget(self._personal_source_links())
         self.list_layout.addStretch(1)
 
@@ -770,11 +973,8 @@ class QuestionExplorerPage(QWidget):
         panel = CardFrame()
         panel.setObjectName("StartPanel")
         body = QVBoxLayout(panel)
-        body.setContentsMargins(20, 22, 20, 22)
-        body.setSpacing(12)
-        icon = text_label("")
-        icon.setPixmap(studio_icon("library", 44, tile="#E2F5F1").pixmap(44, 44))
-        body.addWidget(icon)
+        body.setContentsMargins(14, 14, 14, 14)
+        body.setSpacing(10)
         filtered = bool(self.query.text().strip() or any(self.filters.values()) or self.curriculum)
         unified = self.scope.currentData() == "unified"
         if unified and not self.selected_sources():
@@ -782,13 +982,28 @@ class QuestionExplorerPage(QWidget):
         elif result.get("incomplete"):
             title, detail = "部分来源还不能检索", "已能读取的来源没有匹配项。请查看下方说明，或切换资料来源。"
         elif filtered:
-            title, detail = "没有符合条件的题目", "可缩短关键词或清空筛选条件。题目答案不参与匹配。"
+            title, detail = "未找到匹配题目", "可缩短关键词或清空筛选条件。题目答案不参与匹配。"
         elif self.scope.currentData() in PERSONAL_LANES or unified:
-            title, detail = "从自己的资料开始选题", "导入讲义、试卷或图片。核对预览并保存后，即可在对应题库中查找。"
+            title, detail = "从导入资料开始", "导入讲义、试卷或图片。核对预览并保存后，即可在对应题库中查找。"
         else:
             title, detail = "当前来源暂无题目", "可以切换已导入的 Word 或图片题库，也可以重新读取目录。"
-        body.addWidget(text_label(title, "StartTitle"))
+        heading = QHBoxLayout()
+        icon = text_label("")
+        icon.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        icon.setFixedSize(36, 36)
+        icon.setPixmap(studio_icon("library", 36, tile="#E2F5F1").pixmap(36, 36))
+        heading.addWidget(icon)
+        heading.addWidget(text_label(title, "StartTitle"), 1)
+        body.addLayout(heading)
         body.addWidget(text_label(detail, "MutedLabel"))
+        if unified and not self.selected_sources():
+            choose = QPushButton("选择检索来源")
+            choose.clicked.connect(self._choose_sources)
+            body.addWidget(choose)
+        elif result.get("incomplete"):
+            retry = QPushButton("重新核对来源")
+            retry.clicked.connect(self.reload)
+            body.addWidget(retry)
         if filtered:
             clear = QPushButton("清空筛选条件")
             clear.setObjectName("QuietButton")
@@ -805,7 +1020,7 @@ class QuestionExplorerPage(QWidget):
             self.list_layout.addWidget(self._personal_source_links())
 
     def _apply(self, result):
-        self._loading = False
+        self._set_loading(False)
         self._unified_version = result.get("version_vector")
         self._entries = result["entries"]
         self._next_cursor = result["next_cursor"]
@@ -831,7 +1046,9 @@ class QuestionExplorerPage(QWidget):
                 summary += " · 部分来源未完成核对"
             self.result_summary.setText(summary + f" · 第{self._page + 1}页")
         else:
-            self.result_summary.setText(f"{result['total']} {result['count_unit']}  ·  第{self._page + 1}页")
+            self.result_summary.setText(
+                f"{self.scope.currentText()} · {result['total']} {result['count_unit']} · 第{self._page + 1}页")
+        self._last_summary = self.result_summary.text()
         self.previous.setEnabled(self._page > 0)
         self.next.setEnabled(bool(result["has_more"]))
         for index, entry in enumerate(self._entries, self._page * self.PAGE_SIZE + 1):
@@ -896,6 +1113,9 @@ class QuestionExplorerPage(QWidget):
 
         lane = self.scope.currentData()
         same_lane = lane == getattr(self, "_tree_lane", None)
+        filtering = bool(self.facet_query.text().strip())
+        if filtering:
+            self._filter_tree("")
         branch_state = {path: item.isExpanded() for path, item in
                         branches(self.tree.invisibleRootItem())} if same_lane else {}
         scroll_position = self.tree.verticalScrollBar().value() if same_lane else 0
@@ -943,10 +1163,42 @@ class QuestionExplorerPage(QWidget):
             self.tree.doItemsLayout()
             self.tree.verticalScrollBar().setValue(scroll_position)
         self._tree_lane = lane
+        if filtering:
+            self._filter_tree(self.facet_query.text())
         if lane == "unified":
-            self.filter_hint.setText("关键词逐词同时匹配；知识点按所选方式匹配。正式 K 与个人知识标签明确对应；未知或不支持的条件分来源说明。")
+            self.filter_hint.setText("关键词须全部命中。来源不支持某项条件时，会在结果中说明。")
         else:
-            self.filter_hint.setText("同类标签满足任意一个，不同类须同时满足。" + ("括号为当前匹配小问数。" if self.scope.currentData() not in PERSONAL_LANES else "使用已保存的来源标签。"))
+            self.filter_hint.setText("同类任选，不同类须同时满足。" +
+                                     ("括号为匹配小问数。" if lane not in PERSONAL_LANES else "按已存标签筛选。"))
+
+    def _filter_tree(self, text):
+        """Locate tags locally without sending a query or changing check states."""
+        term = text.strip().casefold()
+        root = self.tree.invisibleRootItem()
+        expanded_role = Qt.ItemDataRole.UserRole + 1
+
+        def visit(parent, ancestor_matches=False):
+            found = False
+            for index in range(parent.childCount()):
+                item = parent.child(index)
+                matches = ancestor_matches or term in item.text(0).casefold()
+                if item.childCount():
+                    previous = item.data(0, expanded_role)
+                    if term and previous is None:
+                        item.setData(0, expanded_role, item.isExpanded())
+                    matches = visit(item, matches) or matches
+                    if term:
+                        item.setExpanded(matches)
+                    elif previous is not None:
+                        item.setExpanded(previous)
+                        item.setData(0, expanded_role, None)
+                item.setHidden(not matches)
+                found |= matches
+            return found
+
+        with QSignalBlocker(self.tree):
+            found = visit(root)
+        self.no_facets.setVisible(bool(term) and not found)
 
     def facet_changed(self, item, _column):
         data = item.data(0, Qt.ItemDataRole.UserRole)
@@ -958,10 +1210,7 @@ class QuestionExplorerPage(QWidget):
             chosen.add(value)
         else:
             chosen.discard(value)
-        if self.scope.currentData() == "unified":
-            self._unified_conditions_changed()
-            return
-        self._search_timer.start()
+        self._schedule_search()
 
     def curriculum_clicked(self, item, _column):
         data = item.data(0, Qt.ItemDataRole.UserRole)
@@ -981,15 +1230,11 @@ class QuestionExplorerPage(QWidget):
                 self._chip(names.get(value, value), lambda g=group, v=value: self.remove_filter(g, v))
         if self.curriculum:
             self._chip(getattr(self, "_curriculum_label", "已限定教材章节"), self.clear_curriculum)
-        if not any(self.filters.values()) and not self.curriculum:
-            hint = text_label("全部标签 · 请选择左侧条件", "MutedLabel")
-            hint.setWordWrap(False)
-            hint.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-            self.chips.addWidget(hint)
+        self.chip_body.setVisible(bool(self.chips.count()))
+        self.chips.invalidate()
 
     def _chip(self, title, action):
-        button = QPushButton(title + "  ×")
-        button.setObjectName("ExplorerFilterChip")
+        button = _FilterChip(title)
         button.clicked.connect(lambda _=False: action())
         self.chips.addWidget(button)
 
@@ -1003,11 +1248,17 @@ class QuestionExplorerPage(QWidget):
 
     def clear_filters(self):
         self.filters, self.curriculum = {}, {}
-        self.query.clear()
+        self.facet_query.clear()
+        with QSignalBlocker(self.query):
+            self.query.clear()
         self.search()
 
     def turn_page(self, direction):
         if self._loading or self._page + direction < 0:
+            return
+        if self._last_request != self._reading_context():
+            # Cursors and page numbers belong to the last submitted conditions.
+            self.search()
             return
         if direction > 0:
             if self.scope.currentData() not in PERSONAL_LANES and not self._next_cursor:
@@ -1018,9 +1269,12 @@ class QuestionExplorerPage(QWidget):
 
     def close_reader(self):
         self._reader_epoch += 1
-        if self._detail_task:
-            self.tasks.cancel(self._detail_task)
+        task, self._detail_task = self._detail_task, None
+        if task:
+            self.tasks.cancel(task)
         if self._reader:
+            self._active_card.reader_tabs = None
+            self._active_card.reader_layout.removeWidget(self._reader)
             self._reader.close()
             self._reader.deleteLater()
             self._reader = None
@@ -1028,10 +1282,24 @@ class QuestionExplorerPage(QWidget):
             self._active_card.reader_host.hide()
             self._active_card.excerpt.show()
             self._active_card.open.setText("展开题面与答案")
+            self._active_card.note.clear()
             self._active_card.ready = False
         self._active_card = None
 
+    def _detail_failed(self, epoch, card, message):
+        if self._closed or epoch != self._reader_epoch or self._active_card is not card:
+            return
+        self._reader_epoch += 1
+        self._detail_task = self._active_card = None
+        card.ready = False
+        card.add.setEnabled(False)
+        card.open.setText("重新读取题面")
+        card.note.setText(str(message))
+        self._queue_reading_restore()
+
     def expand(self, card):
+        if self._closed or card not in self.cards or not card.isEnabled():
+            return
         if self._unified_version is not None and not self._unified_current():
             self._reject_stale_unified()
             return
@@ -1050,6 +1318,19 @@ class QuestionExplorerPage(QWidget):
         epoch = self._reader_epoch
         entry = card.entry
         card.note.setText("正在加载完整题面…")
+        card.open.setText("停止读取")
+
+        def failed(message):
+            self._detail_failed(epoch, card, message)
+
+        def submit(title, operation, ready):
+            try:
+                task = self.tasks.submit(title, operation, on_success=ready, on_failure=failed)
+                if self._reader_epoch == epoch and self._reader is None:
+                    self._detail_task = task
+            except RuntimeError:
+                failed("题面读取任务未能启动，请稍后重试。")
+
         if entry["lane"] in PERSONAL_LANES:
             def attach_personal(detail_entry):
                 if self._closed or epoch != self._reader_epoch or self._active_card is not card:
@@ -1070,31 +1351,21 @@ class QuestionExplorerPage(QWidget):
                 def visual_ready(detail):
                     if (detail.get("key") != row["key"] or detail.get("revision") != row["revision"]
                             or detail.get("batch_id") != row["batch_id"]):
-                        visual_failed("题目已变化，请重新检索。")
+                        failed("题目已变化，请重新检索。")
                         return
                     attach_personal({**entry, "payload": detail})
-                def visual_failed(message):
-                    if epoch == self._reader_epoch and not self._closed:
-                        card.note.setText(str(message))
-                        self.reader_ready(epoch, card, False)
-                        self._queue_reading_restore(reader_failed=True)
-                self._detail_task = self.tasks.submit("读取图片原题与公共材料",
+                submit("读取图片原题与公共材料",
                     lambda: self.facade.personal_visual_question_detail(row["batch_id"], row["key"], row["revision"]),
-                    on_success=visual_ready, on_failure=visual_failed)
+                    visual_ready)
             elif entry["lane"] == "word_native" and (entry["payload"].get("lightweight") or entry.get("entry_id")):
                 row = entry["payload"]
                 def word_ready(detail):
                     if detail.get("key") != row["key"] or detail.get("revision") != row["revision"]:
-                        word_failed("题目已变化，请重新检索。")
+                        failed("题目已变化，请重新检索。")
                         return
                     attach_personal({**entry, "payload": detail})
-                def word_failed(message):
-                    if epoch == self._reader_epoch and not self._closed:
-                        card.note.setText(str(message))
-                        self.reader_ready(epoch, card, False)
-                        self._queue_reading_restore(reader_failed=True)
-                self._detail_task = self.tasks.submit("读取Word完整题面", lambda: self.facade.word_question_detail(row["key"], row["revision"]),
-                    on_success=word_ready, on_failure=word_failed)
+                submit("读取Word完整题面", lambda: self.facade.word_question_detail(row["key"], row["revision"]),
+                       word_ready)
             else:
                 attach_personal(entry)
         else:
@@ -1113,18 +1384,17 @@ class QuestionExplorerPage(QWidget):
                 reader.preview_readiness_changed.connect(lambda ok, _message: self.reader_ready(epoch, card, ok))
                 reader.preparation_image_requested.connect(self.preparation_image_requested)
                 self.reader_ready(epoch, card, reader.preview_readiness[0])
-            def failed(message):
-                if epoch == self._reader_epoch and not self._closed:
-                    card.note.setText(str(message))
-                    self._queue_reading_restore(reader_failed=True)
-            self._detail_task = self.tasks.submit("读取完整题面", lambda: self.facade.library_theme_detail(entry["payload"]),
-                                                   on_success=ready, on_failure=failed)
+            submit("读取完整题面", lambda: self.facade.library_theme_detail(entry["payload"]), ready)
 
     def attach_reader(self, card, reader):
+        self._detail_task = None
         self._reader = reader
         reader.setMinimumWidth(0)
+        reader.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         reader.setFixedHeight(220 if isinstance(reader, PersonalQuestionReader) and not reader.images else 340)
         card.reader_layout.addWidget(reader)
+        card.reader_tabs = getattr(reader, "tabs", None)
+        card.fit_tabs()
         card.reader_host.show()
         card.excerpt.hide()
         card.open.setText("收起题面")
@@ -1154,6 +1424,8 @@ class QuestionExplorerPage(QWidget):
             self._queue_reading_restore()
 
     def add(self, card):
+        if card not in self.cards or not card.add.isEnabled():
+            return
         if self._unified_version is not None and not self._unified_current():
             self._reject_stale_unified()
             return
@@ -1167,12 +1439,16 @@ class QuestionExplorerPage(QWidget):
         entry = card.entry
         try:
             basket = self.facade.basket()
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError):
             self._basket_unavailable()
             return
         if entry_is_selected(entry, basket):
             self.refresh_basket()
             return
+        # Disabling the focused button otherwise advances focus to the next
+        # card or the reader and scrolls the current selection out of sight.
+        if card.add.hasFocus():
+            card.open.setFocus(Qt.FocusReason.OtherFocusReason)
         card.add.setEnabled(False)
         self._adding.add(identity)
         row = entry["payload"]
@@ -1191,17 +1467,18 @@ class QuestionExplorerPage(QWidget):
             return self.facade.add_theme_to_basket(row)
         task_id = None
         def release():
+            # A cancelled job may still deliver after the same row is retried.
+            if task_id and self._basket_tasks.pop(task_id, None) != identity:
+                return False
             self._adding.discard(identity)
-            self._basket_tasks.pop(task_id, None)
+            return True
 
         def done(count):
-            release()
-            if not self._closed:
+            if release() and not self._closed:
                 self.refresh_basket()
                 self.basket_changed.emit(count)
         def failed(message):
-            release()
-            if not self._closed:
+            if release() and not self._closed:
                 self.result_summary.setText(str(message))
                 self.refresh_basket()
         try:
@@ -1213,8 +1490,11 @@ class QuestionExplorerPage(QWidget):
 
     def _basket_unavailable(self):
         self.basket_button.setText("选题篮 · 待核对")
-        self.basket_label.setText("题篮暂不能读取；打开选题篮重新读取，原记录未清空")
+        self.basket_label.setText("题篮暂不能读取，原记录保留。")
         self.preview_button.setEnabled(False)
+        if hasattr(self, "retry_basket"):
+            self.preview_button.hide()
+            self.retry_basket.show()
         for card in self.cards:
             card.add.setText("题篮待核对")
             card.add.setEnabled(False)
@@ -1222,21 +1502,34 @@ class QuestionExplorerPage(QWidget):
     def refresh_basket(self, *_):
         try:
             basket = self.facade.basket()
-        except Exception:
+        except (OSError, RuntimeError, TypeError, ValueError, KeyError):
             self._basket_unavailable()
             return None
         count = len(basket)
         self.basket_button.setText(f"选题篮  {count}")
         self.basket_label.setText(f"已选 {count} 项 · 完整题目/主题" if count else "尚未选题 · 展开题面后加入")
         self.preview_button.setEnabled(bool(count))
+        if hasattr(self, "retry_basket"):
+            self.retry_basket.hide()
+            self.preview_button.show()
         for card in self.cards:
             selected = entry_is_selected(card.entry, basket)
             card.add.setText("已在题篮" if selected else "＋ 加入选题篮")
             card.add.setEnabled(card.ready and not selected and self._entry_identity(card.entry) not in self._adding)
         return count
 
+    def _retry_basket(self):
+        count = self.refresh_basket()
+        if count is not None:
+            self.basket_changed.emit(count)
+
+    def _preview_basket(self):
+        if self.refresh_basket():
+            self.preview_requested.emit()
+
     def open_basket(self):
         dialog = ExplorerBasketDialog(self.facade, self.window())
+        dialog.resize(dialog.size().boundedTo(self.window().size()))
         dialog.basket_changed.connect(self.refresh_basket)
         dialog.basket_changed.connect(self.basket_changed)
         dialog.preview_requested.connect(self.preview_requested)
@@ -1295,17 +1588,45 @@ class QuestionExplorerPage(QWidget):
         dialog.open()
 
     def resizeEvent(self, event):
-        narrow = event.size().width() < 700
-        mobile = event.size().width() < 480
-        self.filter_toggle.setVisible(narrow)
-        if narrow != getattr(self, "_narrow", None):
+        width = event.size().width()
+        narrow, mobile = width < 740, width < 520
+        if self._mobile != mobile:
+            self._mobile = mobile
+            if mobile:
+                self.side.insertWidget(self.side.indexOf(self.advanced_button), self.tools)
+            else:
+                self.heading.insertWidget(self.heading.indexOf(self.view_basket), self.tools)
+            self.tools.show()
+            self.tool_row.setDirection(QBoxLayout.Direction.TopToBottom if mobile else QBoxLayout.Direction.LeftToRight)
+        if narrow != self._narrow:
             self._narrow = narrow
-            self.sidebar.setVisible(not narrow)
-        self.splitter.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
+            self.filter_toggle.setChecked(False)
+            self.splitter.setOrientation(Qt.Orientation.Vertical if narrow else Qt.Orientation.Horizontal)
+            self._show_filters(False)
+            if not narrow:
+                self.splitter.setSizes([260, max(360, width - 300)])
+        self.filter_toggle.setVisible(narrow)
+        self.view_basket.setVisible(not narrow)
+        self.side_title.setVisible(not narrow)
+        self.side_scroll.setMinimumWidth(0 if narrow else 230)
+        self.results.setMinimumWidth(0 if narrow else 420)
+        self.layout().setContentsMargins(*((8, 6, 8, 6) if mobile else (14, 12, 14, 10)))
+        self.layout().setSpacing(6 if mobile else 10)
+        self.results.layout().setContentsMargins(0 if narrow else 8, 0, 0, 0)
+        self.results.layout().setSpacing(6 if mobile else 10)
         self.search_row.setDirection(QBoxLayout.Direction.TopToBottom if mobile else QBoxLayout.Direction.LeftToRight)
-        self.footer_layout.setDirection(QBoxLayout.Direction.TopToBottom if mobile else QBoxLayout.Direction.LeftToRight)
-        for card in self.cards:
-            card.actions.setDirection(QBoxLayout.Direction.TopToBottom if mobile else QBoxLayout.Direction.LeftToRight)
+        self.search_button.setText("搜索" if narrow or width < 900 else "搜索题目")
+        self.clear_button.setText("清空" if width < 900 else "清空条件")
+        self.clear_button.setAccessibleName("清空关键词和筛选条件")
+        self.query.setPlaceholderText("题面或知识点" if width < 900 else self.query.toolTip())
+        self.word_composition_button.setText("选题加入课件…" if narrow and not mobile else "选完整题加入课件…")
+        self.footer_layout.setContentsMargins(*((6, 5, 6, 5) if mobile else (14, 10, 14, 10)))
+        self.basket_label.setVisible(not mobile)
+        self.preview_button.setText("预览排版" if mobile else "预览试卷排版")
+        self.footer_layout.setStretch(1, 1 if mobile else 0)
+        if hasattr(self, "exam_context"):
+            self.exam_context.layout().setDirection(QBoxLayout.Direction.TopToBottom if mobile
+                                                    else QBoxLayout.Direction.LeftToRight)
         super().resizeEvent(event)
 
     def closeEvent(self, event):
@@ -1314,7 +1635,6 @@ class QuestionExplorerPage(QWidget):
             self._handout_materials_dialog.reject()
         self._epoch += 1
         self._search_timer.stop()
-        if self._search_task:
-            self.tasks.cancel(self._search_task)
+        self._cancel_search_task()
         self.close_reader()
         super().closeEvent(event)
