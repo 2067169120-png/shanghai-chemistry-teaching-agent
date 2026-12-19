@@ -4,6 +4,36 @@ from copy import deepcopy
 from pathlib import Path
 
 
+def check_empty_library(window, settle, capture):
+    """Drive the first-run personal sources before seeding any synthetic work."""
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    page = window.library_page
+    assert window.stack.currentWidget() is page
+    assert page._personal_only and page.scope.currentData() == "word_native"
+    assert page.selected_sources() == ("word_native", "visual_native")
+    lanes = []
+    for lane in ("word_native", "visual_native", "unified"):
+        page.scope.setCurrentIndex(page.scope.findData(lane))
+        settle(lambda: not page._loading and any(
+            b.isVisible() and b.isEnabled() and b.accessibleName() == "打开资料导入预览"
+            for b in page.list_body.findChildren(QPushButton)
+        ))
+        labels = [label.text() for label in page.list_body.findChildren(QLabel) if label.isVisible()]
+        assert "从导入资料开始" in labels and not page.cards
+        assert not any("未就绪" in text or "无法读取" in text or "未知" in text for text in labels)
+        if lane == "unified":
+            assert {key: item["status"] for key, item in page._unified_version.items()} == {
+                "word_native": "ok", "visual_native": "ok",
+            }
+        if lane != "word_native":
+            capture(window, f"desk-empty-{lane}.png")
+        lanes.append(lane)
+    page.scope.setCurrentIndex(page.scope.findData("word_native"))
+    settle(lambda: not page._loading)
+    return {"lanes": lanes, "import_available": True, "empty_counts_known": True}
+
+
 def _workbench_checks(window, settle, capture):
     """Exercise the actual installed index and controls without a teacher profile."""
     basket = window.facade.basket()
@@ -17,6 +47,10 @@ def _workbench_checks(window, settle, capture):
     settle(lambda: not library._loading)
     assert window.stack.currentWidget() is library
     assert library.query.text() == "平衡常数" and library.cards
+    if library._personal_only:
+        assert library.selected_sources() == ("word_native", "visual_native")
+        assert library._unified_version["visual_native"]["status"] == "ok"
+        assert library._unified_version["word_native"]["status"] == "ok"
     assert any(card.entry["key"] in {item["key"] for item in basket} or
                "平衡常数" in card.entry.get("excerpt", "") for card in library.cards)
     capture(window, "desk-unified-search.png")

@@ -1,6 +1,8 @@
 from __future__ import annotations
 import importlib.util
+import hashlib
 import json
+import sys
 from pathlib import Path
 import pytest
 
@@ -45,6 +47,45 @@ def test_ci_trial_uses_application_version_and_explicit_source_revision():
     assert meta["source_commit"] == source and meta["workflow_run"] == run
     with pytest.raises(ValueError, match="commit"):
         trial.verification_context(ROOT, {"GITHUB_SHA": "not-a-commit"})
+
+
+def test_source_stamp_prevents_relabelling_a_stale_or_changed_executable(tmp_path):
+    trial = _trial()
+    executable = tmp_path / (trial.APP + ".exe")
+    executable.write_bytes(b"synthetic Windows bundle")
+    receipt = tmp_path / "_internal/workbench-source.json"
+    receipt.parent.mkdir()
+    commit = "1" * 40
+    digest = hashlib.sha256(executable.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="provenance"):
+        trial._verify_build(tmp_path, commit)
+    receipt.write_text(json.dumps({"source_commit": commit, "executable_sha256": digest}), encoding="ascii")
+    assert trial._verify_build(tmp_path, commit) == digest
+    with pytest.raises(ValueError, match="revision"):
+        trial._verify_build(tmp_path, "2" * 40)
+    executable.write_bytes(b"different bundle")
+    with pytest.raises(ValueError, match="SHA-256"):
+        trial._verify_build(tmp_path, commit)
+
+
+@pytest.mark.parametrize("invalid", [
+    {"source_commit": "2" * 40}, {"frozen": False}, {"version": "9.9.9"},
+    {"checks": {"gate": False}}, {"uncaught_errors": ["exception"]}, {"network_requests": 1},
+    {"screenshots": []}, {"screenshots": [{"file": "../outside.png", "sha256": "f" * 64}]},
+])
+def test_child_report_must_match_the_exercised_bundle_and_files(tmp_path, invalid):
+    trial = _trial()
+    image = tmp_path / "screen.png"
+    image.write_bytes(b"synthetic screenshot bytes")
+    _, build = trial.build_metadata("1.2.3", "1" * 40, None)
+    report = dict(build, frozen=True, checks={"gate": True}, network_requests=0, uncaught_errors=[],
+                  screenshots=[{"file": image.name, "sha256": hashlib.sha256(image.read_bytes()).hexdigest()}])
+    trial._verify_report(tmp_path, report, build)
+    with pytest.raises(ValueError):
+        trial._verify_report(tmp_path, {**report, **invalid}, build)
+    image.write_bytes(b"stale evidence")
+    with pytest.raises(ValueError, match="screenshot"):
+        trial._verify_report(tmp_path, report, build)
 
 
 def test_declared_resources_exist_and_include_icons_schemas_and_runtime_hash_source():
@@ -105,3 +146,28 @@ def test_symlink_cannot_import_outside_file(tmp_path):
     manifest.write_text(json.dumps({"schema_version": "shchem.desktop-resources.v1", "files": ["integrations/icon.svg"]}))
     with pytest.raises(ValueError, match="outside"):
         module.resource_files(root, manifest)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows junctions")
+def test_junction_cannot_redirect_a_declared_resource(tmp_path):
+    import _winapi
+
+    root = tmp_path / "root"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    source = outside / "icon.svg"
+    source.write_text("<svg/>", encoding="utf-8")
+    link = root / "integrations/icons"
+    link.parent.mkdir(parents=True)
+    _winapi.CreateJunction(str(outside), str(link))
+    manifest = root / "list.json"
+    manifest.write_text(json.dumps({
+        "schema_version": "shchem.desktop-resources.v1", "files": ["integrations/icons/icon.svg"],
+    }), encoding="utf-8")
+    try:
+        assert link.is_junction() and (link / "icon.svg").samefile(source)
+        with pytest.raises(ValueError, match="outside"):
+            module.resource_files(root, manifest)
+    finally:
+        link.rmdir()
+    assert source.read_text(encoding="utf-8") == "<svg/>"

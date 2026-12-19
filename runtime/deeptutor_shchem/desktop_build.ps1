@@ -9,6 +9,18 @@ $ErrorActionPreference = "Stop"
 $RuntimeRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $WorkspaceRoot = (Resolve-Path (Join-Path $RuntimeRoot "..\..")).Path
 $EntryPoint = Join-Path $RuntimeRoot "desktop_teacher_workbench.pyw"
+
+function Get-WorkbenchSourceCommit {
+    # Source archives without Git remain buildable, but cannot claim a verified commit.
+    if (-not (Test-Path -LiteralPath (Join-Path $WorkspaceRoot ".git"))) { return }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return }
+    $Revision = git -C $WorkspaceRoot rev-parse --verify HEAD
+    if ($LASTEXITCODE -ne 0 -or $Revision -notmatch '^[a-fA-F0-9]{40}$') { return }
+    $Changes = git -C $WorkspaceRoot status --porcelain --untracked-files=normal -- integrations knowledge runtime/deeptutor_shchem/desktop_teacher_workbench.pyw runtime/deeptutor_shchem/desktop_build.ps1 runtime/deeptutor_shchem/package_resources.py
+    if ($LASTEXITCODE -eq 0 -and -not $Changes) { return $Revision }
+}
+
+$SourceCommit = Get-WorkbenchSourceCommit
 $BuildRoot = $RuntimeRoot
 if ($OutputRoot) {
     if (-not ($OutputRoot -match '^[A-Za-z]:[\\/]' -or $OutputRoot -match '^[\\/]{2}[^\\/]+[\\/][^\\/]+')) {
@@ -76,5 +88,15 @@ if (-not $OneFile) {
             Where-Object { $_.Name -eq "icuuc.dll" -or $_.Name -like "icudt*.dll" }
     )
     if ($UnexpectedIcu.Count -gt 0) { throw "Unexpected external ICU DLL in package." }
+    if ($SourceCommit -and $SourceCommit -eq (Get-WorkbenchSourceCommit)) {
+        $Executable = Join-Path $DistRoot "沪上化学智研台\沪上化学智研台.exe"
+        $Stamp = [ordered]@{
+            source_commit = $SourceCommit
+            executable_sha256 = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        $Stamp | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $InternalRoot "workbench-source.json") -Encoding ASCII
+    } else {
+        Write-Warning "Cannot attest a clean source revision. This build remains available for development."
+    }
 }
 Write-Host "Build completed: $DistRoot"

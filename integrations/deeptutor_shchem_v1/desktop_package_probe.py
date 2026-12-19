@@ -97,10 +97,14 @@ def run_probe(output: Path) -> int:
             window.show()
             try:
                 settle(lambda: not window.home_page._loading)
+                first_run = None
                 for route in ALL_ROUTES:
                     window.navigate(route)
-                    settle()
+                    settle(lambda: not getattr(window.pages[route], "_loading", False))
                     assert window.stack.currentWidget() is window.pages[route]
+                    if route == "library" and window.library_page._personal_only:
+                        from .desktop_teacher_desk_probe import check_empty_library
+                        first_run = check_empty_library(window, settle, capture)
                     capture(window, 'packaged-' + route + '.png')
                 expected_mode = '打包版' if frozen else '源码版'
                 assert window.mode_label.text() == expected_mode
@@ -144,6 +148,7 @@ def run_probe(output: Path) -> int:
             finally:
                 window.close(); app.processEvents()
         report = dict(version=DESKTOP_VERSION, frozen=frozen, module_origin='bundle' if frozen else 'source',
+            first_run_search=first_run, source_commit=os.environ.get('GITHUB_SHA', 'local'),
             platform=platform.platform(), python=platform.python_version(), qt=qVersion(),
             qt_platform=os.environ.get('QT_QPA_PLATFORM'), routes_opened=list(ALL_ROUTES),
             local_draft_saved=True, work_organization=organization, lesson_backup=backup, teacher_desk=desk, paper_numbering=paper, typography=typography, editable_pptx_slides=5, lesson_docx_created=True, pdf_pages=pdf_pages,
