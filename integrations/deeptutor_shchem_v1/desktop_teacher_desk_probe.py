@@ -4,6 +4,68 @@ from copy import deepcopy
 from pathlib import Path
 
 
+def _workbench_checks(window, settle, capture):
+    """Exercise the actual installed index and controls without a teacher profile."""
+    basket = window.facade.basket()
+    form = window.preparation_page._payload()
+    window.navigate("home")
+    home = window.home_page
+    settle(lambda: not home._loading)
+    home.question_query.setText("平衡常数")
+    home.find_button.click()
+    library = window.library_page
+    settle(lambda: not library._loading)
+    assert window.stack.currentWidget() is library
+    assert library.query.text() == "平衡常数" and library.cards
+    assert any(card.entry["key"] in {item["key"] for item in basket} or
+               "平衡常数" in card.entry.get("excerpt", "") for card in library.cards)
+    capture(window, "desk-unified-search.png")
+    window.history.back.click()
+    settle(lambda: not home._loading)
+    assert window.stack.currentWidget() is home
+    assert home.question_query.text() == "平衡常数"
+    window.history.forward.click()
+    settle(lambda: not library._loading)
+    assert window.stack.currentWidget() is library
+    assert library.query.text() == "平衡常数" and library.cards
+    window.navigate("textbooks")
+    shelf = window.textbook_page
+    settle(lambda: not shelf._loading)
+    panel = shelf._index_panel
+    assert panel.index is not None and len(panel.index.books) == 5
+    entries = panel.table.rowCount()
+    assert entries == len(panel.index.find()) and entries > 0
+    panel.query.setText("溶度积")
+    settle()
+    assert panel.selected() is not None and "75" in panel.detail.text() and "82" in panel.detail.text()
+    capture(window, "desk-textbook-lookup.png")
+    panel.reset()
+    window.navigate("classroom")
+    window.resize(360, 560)
+    settle()
+    timer = window.classroom_page.timer_panel
+    timer.presets[180].click()
+    assert timer.display.text() == "03:00"
+    timer.start.click()
+    assert timer.clock.deadline is not None
+    window.history.back.click()
+    assert window.stack.currentWidget() is shelf and timer.clock.deadline is not None
+    window.history.forward.click()
+    settle()
+    timer.start.click()
+    assert timer.paused and timer.clock.deadline is None
+    capture(window, "desk-paused-timer.png")
+    timer.face.reset.click()
+    assert timer.display.text() == "03:00" and not timer.paused
+    window.resize(1360, 900)
+    settle()
+    assert form == window.preparation_page._payload()
+    assert basket == window.facade.basket()
+    return {"textbook_entries": entries, "textbook_books": len(panel.index.books),
+            "home_search": True, "page_history": True, "compact_timer": True,
+            "basket_and_editor_unchanged": True}
+
+
 def exercise(window, settle, capture, output):
     from docx import Document
     from PySide6.QtCore import QPoint
@@ -63,7 +125,8 @@ def exercise(window, settle, capture, output):
         elif route == "mywork": settle(lambda: not page._loading)
         else: settle()
         capture(window, "desk-page-" + route + ".png")
-    return {"recent_current_five": True, "real_word_basket": True,
+    return {**_workbench_checks(window, settle, capture),
+            "recent_current_five": True, "real_word_basket": True,
             "resume_preserved_editor": True, "home_did_not_write_state": True,
             "collapsed_diagnostics": True, "actions_visible_800x700": True,
             "model_calls": 0}

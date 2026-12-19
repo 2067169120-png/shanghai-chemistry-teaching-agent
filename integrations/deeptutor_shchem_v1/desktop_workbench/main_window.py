@@ -1,31 +1,56 @@
 from __future__ import annotations
 
-from base64 import b64decode, b64encode
 import sys
+from base64 import b64decode, b64encode
 
 from PySide6.QtCore import QByteArray, QSize, Qt, QTimer
-from PySide6.QtGui import QCloseEvent, QKeySequence, QResizeEvent, QShortcut
+from PySide6.QtGui import (
+    QCloseEvent,
+    QIcon,
+    QKeyEvent,
+    QKeySequence,
+    QResizeEvent,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QMainWindow,
-    QPushButton, QSizePolicy, QStackedWidget, QStatusBar, QVBoxLayout, QWidget,
+    QApplication,
+    QButtonGroup,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QSizePolicy,
+    QStackedWidget,
+    QStatusBar,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ..desktop_facade import PRIMARY_NAVIGATION, DesktopWorkbenchFacade
 from ..desktop_state import DesktopStateError
 from ..desktop_version import DESKTOP_VERSION
-from .dialogs import ImportDialog, SettingsDialog
-from .home_page import HomePage
-from .question_explorer_page import QuestionExplorerPage as LibraryPage
-from .tasks import DesktopTaskBridge
-from .workflow_pages import StudentPage
-from .scan_paper_page import ScanPaperPage as PaperPage
-from .studio_preparation import StudioPreparationPage as PreparationPage
-from .studio_style import TOKENS, WORKBENCH_STYLE, _build_style as _build_style
-from .studio_templates import TemplatePage, TemplatePreviewDialog
-from .studio_navigation import CommandPalette, HelpDialog, studio_icon
-from .my_work_page import MyWorkPage
 from .classroom_page import ClassroomPage
+from .dialogs import ImportDialog, SettingsDialog
+from .exam_navigation import (
+    clear_practice,
+    open_exam_practice,
+    pending_library_navigation,
+)
+from .home_page import HomePage
+from .my_work_page import MyWorkPage
+from .page_history import PageHistory
+from .question_explorer_page import QuestionExplorerPage as LibraryPage
+from .scan_paper_page import ScanPaperPage as PaperPage
+from .studio_navigation import CommandPalette, HelpDialog, studio_icon
+from .studio_preparation import StudioPreparationPage as PreparationPage
+from .studio_style import TOKENS, WORKBENCH_STYLE
+from .studio_style import _build_style as _build_style  # noqa: PLC0414 – legacy probes
+from .studio_templates import TemplatePage, TemplatePreviewDialog
+from .tasks import DesktopTaskBridge
 from .textbook_bookshelf_page import TextbookBookshelfPage
+from .workflow_pages import StudentPage
 
 ROUTE_ORDER = ("home", "library", "paper", "student", "preparation")
 EXTRA_ROUTES = ("textbooks", "templates", "classroom", "mywork")
@@ -103,12 +128,11 @@ class TeacherWorkbenchWindow(QMainWindow):
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda _checked=False, route=route: self.navigate(route))
             self.nav_group.addButton(button, index)
+            button.setToolTip(f"{title}  Ctrl+{index + 1}")
             if route in ROUTE_ORDER:
                 self.nav_buttons.append(button)
-                button.setToolTip(f"{title}  Ctrl+{index + 1}")
             else:
                 self.studio_nav_buttons[route] = button
-                button.setToolTip(title)
             side.addWidget(button)
         self.nav_buttons[0].setChecked(True)
         side.addStretch(1)
@@ -163,6 +187,8 @@ class TeacherWorkbenchWindow(QMainWindow):
         self.paper_page = PaperPage(facade, self.tasks)
         self.student_page = StudentPage(facade, self.tasks)
         self.preparation_page = PreparationPage(facade, self.tasks)
+        if self.preparation_page.recovery is not None:
+            self.home_page.blank_editor = self.preparation_page.recovery.default
         self.textbook_page = TextbookBookshelfPage(facade, self.tasks)
         self._textbook_context_timer = QTimer(self)
         self._textbook_context_closed = False
@@ -176,6 +202,9 @@ class TeacherWorkbenchWindow(QMainWindow):
                       "templates": self.template_page, "classroom": self.classroom_page, "mywork": self.my_work_page}
         for route in ALL_ROUTES:
             self.stack.addWidget(self.pages[route])
+        self.history = PageHistory(self, PAGE_TITLES)
+        top.insertWidget(0, self.history.back)
+        top.insertWidget(1, self.history.forward)
         work.addWidget(self.stack, 1)
         root.addWidget(work_area, 1)
         self.home_page.navigate_requested.connect(self.navigate)
@@ -244,9 +273,10 @@ class TeacherWorkbenchWindow(QMainWindow):
         self.tasks.task_cancelled.connect(self._task_cancelled)
         self.tasks.task_finished.connect(self._task_finished)
         self._shortcuts: list[QShortcut] = []
-        for index, route in enumerate(ROUTE_ORDER, 1):
+        for index, route in enumerate(ALL_ROUTES, 1):
             shortcut = QShortcut(QKeySequence(f"Ctrl+{index}"), self)
             shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.setAutoRepeat(False)
             shortcut.activated.connect(lambda value=route: self.navigate(value))
             self._shortcuts.append(shortcut)
         for key, action in (("Ctrl+K", self.open_commands), ("F1", self.open_help)):
@@ -270,6 +300,14 @@ class TeacherWorkbenchWindow(QMainWindow):
         self.task_count.setObjectName("Badge")
         self.task_count.setAccessibleName("运行中的本地任务数量")
         self.task_count.hide()
+        self.timer_link = QPushButton()
+        self.timer_link.setObjectName("TimerLink")
+        self.timer_link.setIcon(studio_icon("classroom"))
+        self.timer_link.hide()
+        self.timer_link.clicked.connect(self._return_to_timer)
+        self.classroom_page.timer_panel.changed.connect(self._refresh_timer_link)
+        self.stack.currentChanged.connect(self._refresh_timer_link)
+        status.addPermanentWidget(self.timer_link)
         status.addPermanentWidget(self.task_count)
         status.addPermanentWidget(self.environment_button)
         status.addPermanentWidget(self.mode_label)
@@ -342,102 +380,30 @@ class TeacherWorkbenchWindow(QMainWindow):
 
     def open_exam_dialog(self, *, exam=None, identity=None, task_id=None):
         from .exam_dashboard import ExamDashboard
-        dialog=ExamDashboard(self.facade,self.tasks,self)
+
+        dialog = ExamDashboard(self.facade, self.tasks, self)
+
         def append(text):
-            if not self._prepare_paper_navigation('preparation'):
+            if not self._prepare_paper_navigation("preparation"):
                 return
-            if self.preparation_page.import_word_reference({'materials':text,'warnings':[]}):
-                dialog.status.setText('已追加到备课材料；未调用模型，请核对并保存。')
+            if self.preparation_page.import_word_reference({"materials": text, "warnings": []}):
+                dialog.status.setText("已追加到备课材料。请核对并保存，尚未调用模型。")
+
         dialog.preparation_requested.connect(append)
-        if exam is not None:dialog.accept_exam(exam)
-        if identity is not None:dialog.open_saved(identity,task_id)
-        dialog.exec()
-        handoff=dialog.pending_handoff
-        dialog.deleteLater()
-        if handoff:self.open_exam_practice(handoff)
+        try:
+            if exam is not None:
+                dialog.accept_exam(exam)
+            if identity is not None:
+                dialog.open_saved(identity, task_id)
+            dialog.exec()
+            handoff = dialog.pending_handoff
+        finally:
+            dialog.deleteLater()
+        if handoff:
+            self.open_exam_practice(handoff)
 
     def open_exam_practice(self, request):
-        from collections.abc import Mapping
-        from copy import deepcopy
-        from PySide6.QtCore import QSignalBlocker
-        from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
-        if (not isinstance(request,Mapping) or any(
-                not isinstance(request.get(key),str) or not request[key].strip()
-                for key in ('exam_id','task_id','label'))):
-            return False
-        try:payload=deepcopy(dict(request))
-        except (TypeError,ValueError,RuntimeError):return False
-        if 'sources' not in payload and 'lanes' not in payload and payload.get('lane'):
-            if not isinstance(payload.get('knowledge'),str) or not payload['knowledge'].strip():return False
-            payload['sources']=[payload['lane']]
-            payload['filters']={'knowledge':[payload['knowledge']],'knowledge_mode':'any'}
-        sources=payload.get('sources',payload.get('lanes'))
-        selected=payload.get('filters',{})
-        if (not isinstance(sources,(list,tuple)) or not sources
-                or any(lane not in ('master','wave1','supplemental','word_native','visual_native') for lane in sources)
-                or not isinstance(selected,dict) or set(selected)-{'knowledge','knowledge_mode'}):
-            return False
-        knowledge=selected.get('knowledge',[])
-        if (not isinstance(knowledge,(list,tuple,set))
-                or any(not isinstance(value,str) or not value.strip() for value in knowledge)
-                or selected.get('knowledge_mode','any') not in ('any','all')):
-            return False
-        mapping=payload.get('knowledge_mapping',{})
-        if not isinstance(mapping,Mapping):return False
-        version=mapping.get('version_vector')
-        if version is not None:
-            gate=getattr(self.facade,'unified_question_search_is_current',None)
-            try:current=callable(gate) and gate(version)
-            except (OSError,ValueError,RuntimeError,TypeError):current=False
-            if not current:
-                self.statusBar().showMessage('题库目录已变化，请返回复练任务重新核对知识条件。',7000)
-                return False
-        if not self._prepare_paper_navigation('library'):
-            return False
-        page=self.library_page
-        apply=getattr(page,'apply_unified_handoff',None)
-        if getattr(page,'_closed',False) or (not callable(apply) and not payload.get('lane')):
-            return False
-        # Navigation is itself guarded. Suppress first-show/empty-page search
-        # until the new conditions have been accepted, and restore temporary
-        # state even when a later prepare_leave call refuses the navigation.
-        loading=page._loading
-        had_pending=hasattr(page,'_handoff_navigation_pending')
-        pending=getattr(page,'_handoff_navigation_pending',False)
-        page._handoff_navigation_pending=True;page._loading=True
-        try:
-            navigated=self.navigate('library')
-        finally:
-            page._loading=loading
-            if had_pending:page._handoff_navigation_pending=pending
-            else:del page._handoff_navigation_pending
-        if not navigated:return False
-        if callable(apply):
-            if not apply(payload):return False
-        else:
-            # Keep older embedded pickers/probes usable; current production
-            # pages always receive the unified source/filter contract.
-            with QSignalBlocker(page.scope):page.scope.setCurrentIndex(page.scope.findData(payload['lane']))
-            page._base_facets={}
-            page.advanced_button.setText('Word原文与标签管理' if payload['lane']=='word_native' else '题图与标签管理')
-            page.filters={'knowledge':{payload['knowledge']}};page.curriculum={};page.query.clear()
-        if not hasattr(page,'exam_context'):
-            page.exam_context=QWidget();box=QHBoxLayout(page.exam_context)
-            page.exam_context_label=QLabel();page.exam_context_label.setWordWrap(True)
-            page.exam_context_back=QPushButton('返回复练任务')
-            box.addWidget(page.exam_context_label,1);box.addWidget(page.exam_context_back)
-            finish=QPushButton('结束选题');finish.clicked.connect(page.exam_context.hide);box.addWidget(finish)
-            page.layout().insertWidget(1,page.exam_context)
-            page.exam_context_back.clicked.connect(lambda:self.open_exam_dialog(
-                identity=page.exam_context_request['exam_id'],task_id=page.exam_context_request['task_id']))
-        page.exam_context_request=deepcopy(payload)
-        page.exam_context_label.setText('考试复练 · '+payload['label']+'；核对完整题面后入篮，再返回任务关联题目。')
-        page.exam_context.show()
-        if hasattr(page,'_started') and not page._started:
-            page._started=True
-            page.load_curriculum()
-        page.search()
-        return True
+        return open_exam_practice(self, request)
 
     def preview_selected_paper(self):
         self.navigate("paper")
@@ -479,11 +445,13 @@ class TeacherWorkbenchWindow(QMainWindow):
 
     def open_template(self, key: str, topic: str = "") -> None:
         dialog = TemplatePreviewDialog(key, self, topic=topic)
-        if dialog.exec() == dialog.DialogCode.Accepted:
-            if (self._prepare_paper_navigation("preparation")
+        try:
+            if (dialog.exec() == dialog.DialogCode.Accepted
+                    and self._prepare_paper_navigation("preparation")
                     and self.preparation_page.apply_studio_template(key, dialog.topic.text(), dialog.audience.text())):
                 self.navigate("preparation")
-        dialog.deleteLater()
+        finally:
+            dialog.deleteLater()
 
     def append_classroom_feedback(self, text: str) -> None:
         if not self._prepare_paper_navigation("preparation"):
@@ -491,11 +459,33 @@ class TeacherWorkbenchWindow(QMainWindow):
         if self.preparation_page.append_classroom_feedback(text):
             self.navigate("preparation")
 
+    def _refresh_timer_link(self):
+        timer = self.classroom_page.timer_panel
+        remaining = timer.display.text()
+        expired = timer.expired
+        if not timer.active or self.stack.currentWidget() is self.classroom_page:
+            self.timer_link.hide()
+            return
+        phase = timer.face.phase.text()
+        self.timer_link.setText(phase if expired else f"暂停 {remaining}" if timer.paused else remaining)
+        self.timer_link.setAccessibleName(f"返回课堂倒计时，{phase}，{remaining}")
+        self.timer_link.setToolTip(self.timer_link.accessibleName())
+        if self.timer_link.property("expired") != expired:
+            self.timer_link.setProperty("expired", expired)
+            self.timer_link.style().unpolish(self.timer_link)
+            self.timer_link.style().polish(self.timer_link)
+        self.timer_link.show()
+
+    def _return_to_timer(self):
+        if self.navigate("classroom"):
+            self.classroom_page.tabs.setCurrentIndex(0)
+            self.classroom_page.timer_panel.start.setFocus()
+
     def open_work_record(self, record: dict) -> None:
         if "organization_revision" in record:
             try:
                 record = self.facade.resolve_preparation_work(record)
-            except Exception as exc:
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError) as exc:
                 message = getattr(exc, "message_zh", "作品暂时无法打开，请刷新后重选；当前编辑未改变。")
                 self.statusBar().showMessage(message, 7000)
                 return
@@ -514,12 +504,10 @@ class TeacherWorkbenchWindow(QMainWindow):
         if not self._prepare_paper_navigation("library"):
             return
         page = self.library_page
-        page._handoff_navigation_pending = True
-        try:
+        with pending_library_navigation(page):
             if not self.navigate("library"):
                 return
-        finally:
-            page._handoff_navigation_pending = False
+        clear_practice(page)
         page.search_from_home(query)
 
     def open_commands(self) -> None:
@@ -716,6 +704,7 @@ class TeacherWorkbenchWindow(QMainWindow):
             self.navigate("textbooks")
         elif (not preparation_opened and result == dialog.DialogCode.Accepted
               and getattr(dialog, "open_word_library_requested", False)):
+            clear_practice(self.library_page)
             self.library_page.open_word_library()
             self.navigate("library")
         dialog.deleteLater()
@@ -752,11 +741,22 @@ class TeacherWorkbenchWindow(QMainWindow):
         except DesktopStateError:
             self.statusBar().showMessage("窗口布局未能保存。", 4000)
 
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        # Child editors keep their own shortcuts (e.g. table cell navigation).
+        # Handle an unconsumed keystroke only once it reaches the window.
+        if event.modifiers() == Qt.KeyboardModifier.AltModifier:
+            step = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}.get(event.key())
+            if step is not None:
+                if not event.isAutoRepeat():
+                    self.history.go(step)
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
     def resizeEvent(self, event: QResizeEvent) -> None:
-        from PySide6.QtGui import QIcon
         width, height = event.size().width(), event.size().height()
-        compact, short = width < 720, height < 735
-        mode = (compact, short, width < 980)
+        compact, short, mini = width < 720, height < 735, width < 490
+        mode = (compact, short, width < 980, width < 850, mini)
         if self._rail_mode != mode:
             self._rail_mode = mode
             self.side_rail.setFixedWidth(94 if compact else 178 if width < 980 else 214)
@@ -767,9 +767,13 @@ class TeacherWorkbenchWindow(QMainWindow):
             self.task_count.setVisible(bool(self._running_tasks) and not compact)
             self.brand_mark.setVisible(width >= 980)
             self.top_layout.setContentsMargins(8 if compact else 22, 8, 8 if compact else 22, 8)
+            self.top_layout.setSpacing(4 if mini else 8)
             self.top_title.setVisible(not compact)
-            self.command_button.setText("搜索" if compact else "搜索功能    Ctrl+K")
-            self.command_button.setMinimumWidth(0 if compact else 180)
+            self.command_button.setText("" if mini else "搜索" if width < 850 else "搜索功能    Ctrl+K")
+            self.command_button.setToolTip("搜索功能和模板（Ctrl+K）")
+            self.command_button.setMinimumWidth(0 if width < 850 else 180)
+            self.mode_label.setVisible(not mini)
+            self.version_label.setVisible(not mini)
             self.help_button.setVisible(not compact)
             for section in self.rail_sections:
                 section.setVisible(not compact and not short)
@@ -847,5 +851,13 @@ class TeacherWorkbenchWindow(QMainWindow):
         self._show_running_tasks(preserve_message=self.statusBar().currentMessage() != f"{last}…")
 
 
-__all__ = ["PAGE_TITLES", "PRIMARY_NAVIGATION", "ROUTE_ORDER", "ALL_ROUTES", "TOKENS",
-           "WORKBENCH_STYLE", "TeacherWorkbenchWindow", "install_font_fallbacks"]
+__all__ = [
+    "ALL_ROUTES",
+    "PAGE_TITLES",
+    "PRIMARY_NAVIGATION",
+    "ROUTE_ORDER",
+    "TOKENS",
+    "WORKBENCH_STYLE",
+    "TeacherWorkbenchWindow",
+    "install_font_fallbacks",
+]

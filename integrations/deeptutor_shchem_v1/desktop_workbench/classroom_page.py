@@ -890,8 +890,7 @@ class ClassroomPage(QWidget):
 
     def _show_timer_status(self):
         timer = self.timer_panel
-        active = timer.clock.deadline is not None or timer.paused or (timer.duration and not timer.clock.seconds)
-        self.timer_indicator.setVisible(self.tabs.currentIndex() != 0 and bool(active))
+        self.timer_indicator.setVisible(self.tabs.currentIndex() != 0 and timer.active)
         self.timer_indicator.setText(f"{timer.face.phase.text()}  {timer.display.text()}")
 
     def resizeEvent(self, event):

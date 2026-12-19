@@ -39,6 +39,9 @@ QFrame#StartPanel {{ background: white; border: 1px solid {t['line']}; border-ra
 QLabel#StartTitle {{ color: {t['ink']}; font-size: 15pt; font-weight: 600; }}
 QLabel#SectionMarker {{ color: {t['brand']}; font-weight: 600; font-size: 10pt; }}
 QFrame#TopBar {{ background: {t['surface_panel']}; border-bottom: 1px solid {t['line']}; }}
+QToolButton#PageHistory {{ padding: 3px; border: 1px solid {t['line']}; background: white; border-radius: 7px; }}
+QToolButton#PageHistory:hover, QToolButton#PageHistory:focus {{ background: {t['brand_soft']}; border-color: {t['line_focus']}; }}
+QToolButton#PageHistory:disabled {{ background: {t['surface_app']}; border-color: {t['surface_subtle']}; }}
 QLabel#TopTitle {{ font-size: 11pt; font-weight: 600; }}
 QLabel#PageTitle {{ font-size: 19pt; font-weight: 600; color: {t['ink']}; }}
 QLabel#PageSubtitle, QLabel#MutedLabel, QLabel#StatusInfo {{ color: {t['ink_muted']}; }}
@@ -86,6 +89,9 @@ QScrollBar::add-line, QScrollBar::sub-line {{ width: 0px; height: 0px; }}
 QSplitter::handle {{ background: {t['line']}; }}
 QStatusBar {{ background: white; border-top: 1px solid {t['line']}; color: {t['ink_muted']}; font-size: 9.5pt; }}
 QStatusBar QPushButton#QuietButton {{ padding: 4px 9px; min-height: 18px; font-size: 9.5pt; }}
+QStatusBar QPushButton#TimerLink {{ padding: 3px 9px; min-height: 18px; font-size: 10pt; font-weight: 600; color: {t['brand_dark']}; background: {t['brand_soft']}; border-color: #BCE2DC; }}
+QStatusBar QPushButton#TimerLink[expired="true"] {{ color: #874411; background: #FFF0D8; border-color: #E2B275; }}
+QStatusBar QPushButton#TimerLink:hover, QStatusBar QPushButton#TimerLink:focus {{ border-color: {t['line_focus']}; }}
 QProgressBar {{ border: 0; border-radius: 5px; background: {t['surface_subtle']}; text-align: center; min-height: 16px; }}
 QProgressBar::chunk {{ background: #46AC9B; border-radius: 5px; }}
 QLabel#StatusSuccess {{ color: {t['success']}; }}

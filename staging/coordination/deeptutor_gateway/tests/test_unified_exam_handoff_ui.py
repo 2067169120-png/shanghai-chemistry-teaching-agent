@@ -6,12 +6,12 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QSignalBlocker
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QInputDialog
 
 from test_desktop_studio_ui import settle
-from test_exam_dashboard_ui import desk
-from test_question_explorer_ui import window
+from test_exam_dashboard_ui import desk as desk  # noqa: PLC0414
+from test_question_explorer_ui import window as window  # noqa: PLC0414
 from integrations.deeptutor_shchem_v1.desktop_exam_followup import create_followup
 from integrations.deeptutor_shchem_v1.desktop_workbench import exam_followup_panel
 
@@ -34,6 +34,59 @@ def _current_owner(win):
     win.student_page._current_summary = SimpleNamespace(
         student_id=owner.student_id, submission_id="current-submission")
     return owner, win.student_page._current_summary
+
+
+def test_finish_practice_restores_previous_search_and_discards_all_task_references(window, monkeypatch):
+    win, app = window
+    page = win.library_page
+    owner, summary = _current_owner(win)
+    page.query.setText("平衡")
+    page.facet_query.setText("知识")
+    page.filters = {"knowledge": {"K09"}, "exam": {"second_mock"}}
+    page.search()
+    settle(app, lambda: not page._loading and bool(page.cards))
+
+    def conditions():
+        return (page.scope.currentData(), page.selected_sources(), page.knowledge_mode.currentData(),
+                page.query.text(), page.facet_query.text(), deepcopy(page.filters), deepcopy(page.curriculum))
+
+    original = conditions()
+    original_keys = [card.entry["key"] for card in page.cards]
+    preferences = deepcopy(win.facade.state_store.snapshot().get("question_explorer"))
+    basket = deepcopy(win.facade.basket())
+    assert win.open_exam_practice(_request())
+    # A second saved task supersedes the first. Neither may become the return target.
+    request = {**_request(), "task_id": "c" * 32, "label": "<b>课堂活动</b>"}
+    assert win.open_exam_practice(request)
+    assert page.exam_context_label.textFormat() == Qt.TextFormat.PlainText
+    assert page.exam_context_request["task_id"] == "c" * 32
+    page.exam_context_end.click()
+    settle(app, lambda: not page._loading and bool(page.cards))
+    assert conditions() == original
+    assert [card.entry["key"] for card in page.cards] == original_keys
+    assert page._before_practice is None and not page.exam_context.isVisible()
+    assert page.exam_context_request is page.practice_context is page._practice_context is None
+    assert not page.exam_context_label.text()
+    assert win.facade.state_store.snapshot().get("question_explorer") == preferences
+    assert win.facade.basket() == basket
+    assert win.student_page._selected_student() is owner
+    assert win.student_page._current_summary is summary
+    monkeypatch.setattr(win, "open_exam_dialog", lambda **_: pytest.fail("expired task reopened"))
+    page.exam_context_back.click()
+
+
+def test_home_search_detaches_practice_and_allows_normal_preference_changes(window):
+    win, app = window
+    page = win.library_page
+    assert win.open_exam_practice(_request())
+    win.navigate("home")
+    win.open_question_search("新的独立搜索")
+    settle(app, lambda: not page._loading)
+    assert page.query.text() == "新的独立搜索" and not page.exam_context.isVisible()
+    assert page.exam_context_request is page.practice_context is page._practice_context is None
+    assert page._before_practice is None and not page.exam_context_label.text()
+    page.knowledge_mode.setCurrentIndex(page.knowledge_mode.findData("all"))
+    assert win.facade.state_store.snapshot()["question_explorer"]["knowledge_mode"] == "all"
 
 
 @pytest.mark.parametrize('cold', [False, True])

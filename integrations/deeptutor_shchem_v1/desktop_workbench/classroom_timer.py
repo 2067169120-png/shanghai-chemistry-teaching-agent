@@ -176,6 +176,14 @@ class TimerPanel(QWidget):
     def restore_duration(self):
         self.reset(self.duration)
 
+    @property
+    def expired(self):
+        return self.duration > 0 and self._remaining == 0
+
+    @property
+    def active(self):
+        return self.clock.deadline is not None or self.paused or self.expired
+
     def toggle(self):
         if self.clock.deadline is not None:
             self.clock.pause()
@@ -192,6 +200,7 @@ class TimerPanel(QWidget):
         # overrun just after start. Never display more than the chosen time.
         left = min(self.duration, self.clock.seconds)
         remaining = ceil(left)
+        self._remaining = remaining
         if not remaining and self.clock.deadline is not None:
             self.clock.pause()
         running = self.clock.deadline is not None

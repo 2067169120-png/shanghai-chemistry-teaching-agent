@@ -15,7 +15,8 @@ from PySide6.QtWidgets import QApplication, QScrollArea
 from integrations.deeptutor_shchem_v1.desktop_workbench.home_page import HomePage
 from integrations.deeptutor_shchem_v1.desktop_workbench.studio_style import WORKBENCH_STYLE
 from integrations.deeptutor_shchem_v1.desktop_workbench.typography import install_ui_font
-from test_desktop_studio_ui import settle, window
+from test_desktop_studio_ui import settle
+from test_desktop_studio_ui import window as window  # noqa: PLC0414
 
 
 def snapshot(*, populated=False, basket=None):
@@ -168,6 +169,14 @@ def test_failed_refresh_keeps_previous_work_visible_without_opening_disabled_act
     assert page.records == value["works"] and page.table.isVisible()
     assert "上次读取内容" in page.recent.text()
     assert not opened and not page.open_button.isEnabled()
+    page.table.selectRow(1)
+    QTest.keyClick(page.table, Qt.Key.Key_Return)
+    assert not opened and not page.open_button.isEnabled()
+    page.refresh()
+    tasks.requests[-1][0](value)
+    assert page.open_button.isEnabled()
+    page.open_button.click()
+    assert opened == [value["works"][1]]
 
 
 def test_five_recent_records_fit_without_an_inner_vertical_scrollbar(desk):

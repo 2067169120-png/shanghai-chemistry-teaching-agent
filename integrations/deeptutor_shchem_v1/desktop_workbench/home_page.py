@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from html import escape
 
 from PySide6.QtCore import Qt, QSignalBlocker, QSize, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -32,9 +33,9 @@ def button(text, slot, primary=False):
 
 def _display_date(value, *, short=False):
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone()
+        parsed = datetime.fromisoformat(value).astimezone()
         return parsed.strftime("%m-%d %H:%M" if short else "%Y-%m-%d %H:%M")
-    except ValueError:
+    except (ValueError, OverflowError, OSError):
         return value.replace("T", " ")
 
 
@@ -51,13 +52,19 @@ class HomePage(QWidget):
         super().__init__(parent)
         self.facade, self.tasks = facade, tasks
         self._loading = False
+        self._records_current = False
         self._epoch = 0
         self._task_id = None
+        self._registry_task_id = None
+        cancelled = getattr(tasks, "task_cancelled", None)
+        if hasattr(cancelled, "connect"):
+            cancelled.connect(self._cancelled)
         self._registry_loading = False
         self._registry_loaded = False
         self._registry_cache_epoch = self._current_registry_cache_epoch()
         self._registry_request_epoch = 0
         self.records = []
+        self.blank_editor = None
         content = QWidget()
         self.content_layout = root = QVBoxLayout(content)
         root.setContentsMargins(24, 22, 24, 28)
@@ -66,7 +73,7 @@ class HomePage(QWidget):
         self.heading_layout.setSpacing(16)
         self.heading_layout.addWidget(section_title("教学工作台", "从最近的备课继续，或按知识点查找题目。"), 1)
         self.action_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-        self.refresh_button = button("刷新", self.refresh)
+        self.refresh_button = button("刷新", lambda: self.refresh(force_refresh=True))
         self.refresh_button.setToolTip("重新读取最近作品和选题篮")
         self.new_button = button("新建备课", self.new_requested.emit, True)
         self.new_button.setIcon(studio_icon("plus", color="#FFFFFF"))
@@ -268,11 +275,15 @@ class HomePage(QWidget):
 
     def update_editor(self, payload):
         """Called on the UI thread; show the current form, not an old saved draft."""
-        present = any(payload.get(key) for key in ("topic", "materials", "objective", "image_assets"))
-        present = present or any(payload.get("advanced", {}).values())
+        if self.blank_editor is not None:
+            present = payload != self.blank_editor
+        else:
+            present = any(payload.get(key) for key in (
+                "topic", "audience", "materials", "objective", "image_assets", "lesson_design",
+            )) or any(payload.get("advanced", {}).values())
         title = str(payload.get("topic", "")).strip() or "未命名备课"
         self.editing_label.setText("正在编辑：" + (title[:85] + "…" if len(title) > 85 else title))
-        self.editing_label.setToolTip(title)
+        self.editing_label.setToolTip("<qt>" + escape(title) + "</qt>")
         self.editing_strip.setVisible(bool(present))
 
     def refresh(self, *, force_refresh=False):
@@ -280,9 +291,11 @@ class HomePage(QWidget):
             return
         self._epoch += 1
         epoch = self._epoch
-        if self._task_id:
-            self.tasks.cancel(self._task_id)
+        previous, self._task_id = self._task_id, None
+        if previous:
+            self.tasks.cancel(previous)
         self._loading = True
+        self._records_current = False
         self.refresh_button.setEnabled(False)
         self.refresh_button.setText("读取中…")
         self.open_button.setEnabled(False)
@@ -297,22 +310,44 @@ class HomePage(QWidget):
         self.basket_remainder.hide()
         self.basket_button.setEnabled(False)
         self.preview_button.setEnabled(False)
-        self._task_id = self.tasks.submit("读取最近备课", lambda: desk_snapshot(self.facade),
-            on_success=lambda result: self._loaded(result, epoch),
-            on_failure=lambda message: self._failed(message, epoch))
+        try:
+            task = self.tasks.submit("读取最近备课", lambda: desk_snapshot(self.facade),
+                on_success=lambda result: self._loaded(result, epoch),
+                on_failure=lambda message: self._failed(message, epoch))
+        except (OSError, RuntimeError):
+            self._failed("未能开始读取最近备课，请刷新重试。", epoch)
+        else:
+            if self._loading and epoch == self._epoch:
+                self._task_id = task
         if force_refresh and self.diagnostics.toggle.isChecked():
             self._load_registry(True)
+
+    def _cancelled(self, task_id, _label):
+        if task_id == self._task_id:
+            self._epoch += 1
+            self._failed("已停止读取最近备课和选题篮，可刷新重试。", self._epoch)
+        elif task_id == self._registry_task_id:
+            self._registry_request_epoch += 1
+            self._registry_failed("已停止读取资料状态，可重新读取目录。")
+
+    def _selected_record(self):
+        # Keyboard focus can stay on another row after clearing or changing
+        # selection. Only a single explicitly selected work may be opened.
+        rows = self.table.selectionModel().selectedRows()
+        if len(rows) == 1 and 0 <= rows[0].row() < len(self.records):
+            return self.records[rows[0].row()]
+        return None
 
     def _loaded(self, result, epoch):
         if epoch != self._epoch:
             return
         self._loading = False
+        self._records_current = result["total"] is not None
         self._task_id = None
         self.refresh_button.setEnabled(True)
         self.refresh_button.setText("刷新")
-        old_row = self.table.currentRow()
-        selected = ((self.records[old_row]["kind"], self.records[old_row]["id"])
-                    if 0 <= old_row < len(self.records) else None)
+        previous = self._selected_record()
+        selected = (previous["kind"], previous["id"]) if previous else None
         with QSignalBlocker(self.table):
             self.records = result["works"]
             self.table.setRowCount(len(self.records))
@@ -320,7 +355,8 @@ class HomePage(QWidget):
                 values = (record["title"], record["status"], _display_date(record["date"], short=True))
                 for column, text in enumerate(values):
                     item = QTableWidgetItem(text)
-                    item.setToolTip(record["title"] + "\n原课题：" + record.get("original_title", record["title"]) + "\n" + record["date"])
+                    details = (record["title"], "原课题：" + record.get("original_title", record["title"]), record["date"])
+                    item.setToolTip("<qt>" + "<br>".join(escape(part) for part in details) + "</qt>")
                     self.table.setItem(index, column, item)
             self.table.clearSelection()
             self.table.setCurrentCell(-1, -1)
@@ -346,7 +382,7 @@ class HomePage(QWidget):
         titles = [str(row.get("title_zh", "未命名题目")) for row in (rows or [])[:2]]
         self.basket_excerpt.setText("\n\n".join(
             f"{i + 1:02d}  {title[:90]}{'…' if len(title) > 90 else ''}" for i, title in enumerate(titles)))
-        self.basket_excerpt.setToolTip("\n\n".join(titles))
+        self.basket_excerpt.setToolTip("<qt>" + "<br><br>".join(escape(t) for t in titles) + "</qt>" if titles else "")
         if count == 0:
             self.basket_excerpt.setText("还没有选题。到题库筛选后加入选题篮。")
         elif count is None:
@@ -364,6 +400,7 @@ class HomePage(QWidget):
         if epoch != self._epoch:
             return
         self._loading = False
+        self._records_current = False
         self._task_id = None
         self.refresh_button.setEnabled(True)
         self.refresh_button.setText("刷新")
@@ -376,14 +413,13 @@ class HomePage(QWidget):
         self.basket_excerpt.setText("请刷新重试。已选记录未被清空。")
         self.status.show()
         set_status(self.status, "error", message)
+        self._selection()
 
     def _selection(self):
-        row = self.table.currentRow()
-        selected = bool(self.table.selectedItems()) and 0 <= row < len(self.records)
-        self.open_button.setEnabled(not self._loading and selected)
+        record = self._selected_record()
+        self.open_button.setEnabled(self._records_current and not self._loading and record is not None)
         self.open_button.setVisible(bool(self.records))
-        if selected:
-            record = self.records[row]
+        if record is not None:
             self.selection_detail.setText(record["title"] + "\n" + record["status"] +
                 " · 保存 / 更新：" + _display_date(record["date"]))
             self.selection_detail.setToolTip("记录原时间：" + record["date"])
@@ -393,9 +429,9 @@ class HomePage(QWidget):
             self.selection_detail.setToolTip("")
 
     def _open(self):
-        row = self.table.currentRow()
-        if self.open_button.isEnabled() and not self._loading and self.table.selectedItems() and 0 <= row < len(self.records):
-            self.open_requested.emit(self.records[row])
+        record = self._selected_record()
+        if self.open_button.isEnabled() and not self._loading and record is not None:
+            self.open_requested.emit(record)
 
     def _diagnostics_toggled(self, expanded):
         self._check_registry_cache_epoch()
@@ -412,9 +448,15 @@ class HomePage(QWidget):
         cache_epoch = self._current_registry_cache_epoch()
         self.registry_refresh.setEnabled(False)
         self.registry_text.setText("正在读取题库与教材目录…")
-        self.tasks.submit("读取资料状态", lambda: self.facade.load_desktop_registry(force_refresh=force),
-                          on_success=lambda registry: self._registry_ready(registry, request_epoch, cache_epoch),
-                          on_failure=lambda message: self._registry_failed(message, request_epoch, cache_epoch))
+        try:
+            task = self.tasks.submit("读取资料状态", lambda: self.facade.load_desktop_registry(force_refresh=force),
+                on_success=lambda registry: self._registry_ready(registry, request_epoch, cache_epoch),
+                on_failure=lambda message: self._registry_failed(message, request_epoch, cache_epoch))
+        except (OSError, RuntimeError):
+            self._registry_failed("未能开始读取资料状态，请重试。", request_epoch, cache_epoch)
+        else:
+            if self._registry_loading and request_epoch == self._registry_request_epoch:
+                self._registry_task_id = task
 
     def _current_registry_cache_epoch(self):
         reader = getattr(self.facade, "desktop_cache_epoch", None)
@@ -427,12 +469,15 @@ class HomePage(QWidget):
         return False
 
     def invalidate_cache_projection(self):
+        task, self._registry_task_id = self._registry_task_id, None
         self._registry_cache_epoch = self._current_registry_cache_epoch()
         self._registry_request_epoch += 1
         self._registry_loaded = False
         self._registry_loading = False
         self.registry_refresh.setEnabled(True)
         self.registry_text.setText("首页资料统计缓存已清理；点击刷新后从资料重新读取。")
+        if task and callable(getattr(self.tasks, "cancel", None)):
+            self.tasks.cancel(task)
 
     def showEvent(self, event):
         self._check_registry_cache_epoch()
@@ -444,6 +489,7 @@ class HomePage(QWidget):
             self._check_registry_cache_epoch()
             return
         self._registry_loading = False
+        self._registry_task_id = None
         self._registry_loaded = True
         self.registry_refresh.setEnabled(True)
         lines = []
@@ -463,6 +509,8 @@ class HomePage(QWidget):
             self._check_registry_cache_epoch()
             return
         self._registry_loading = False
+        self._registry_task_id = None
+        self._registry_loaded = False
         self.registry_refresh.setEnabled(True)
         self.registry_text.setText(message)
 

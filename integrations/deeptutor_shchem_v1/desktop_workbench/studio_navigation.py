@@ -29,6 +29,8 @@ COMMANDS = (
 ) + tuple(("template:" + item.key, item.title, "教学模板 · " + " / ".join(item.tags)) for item in TEMPLATES)
 
 ICON_PATHS = {
+    "back": '<path d="M14.5 5 7.5 12l7 7"/>',
+    "forward": '<path d="m9.5 5 7 7-7 7"/>',
     "brand": '<path d="M9 3h6m-5 0v6L4 19q-.8 2 2 2h12q2.8 0 2-2L14 9V3M7.5 13h9"/><circle cx="10" cy="17" r=".6"/><circle cx="14.5" cy="18" r=".5"/><path d="M18 4h4m-2-2v4"/>',
     "search": '<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
     "import": '<path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>',
