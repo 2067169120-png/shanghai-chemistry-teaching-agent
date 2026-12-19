@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -136,12 +137,11 @@ class PreparationPage(QWidget):
         self.content_layout = root
         root.setContentsMargins(28, 24, 28, 32)
         root.setSpacing(18)
-        root.addWidget(
-            section_title(
-                "备课与课件",
-                '填写教学要求，选好资料，再生成教案和课件。生成后可继续修改。',
-            )
+        self.heading = section_title(
+            "备课与课件",
+            '填写教学要求，选好资料，再生成教案和课件。生成后可继续修改。',
         )
+        root.addWidget(self.heading)
         output_card = CardFrame()
         output_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, output_card)
         output_layout.setContentsMargins(18, 14, 18, 14)
@@ -224,6 +224,7 @@ class PreparationPage(QWidget):
         self.source_import_button.setAccessibleName(
             "预览 Word 与教材知识点并追加备课参考，不调用模型"
         )
+        self.source_import_button.setToolTip(self.source_import_button.accessibleName())
         self.source_import_button.clicked.connect(self._import_sources)
         # Keep a descriptive alias for callers that inspect the preparation
         # form as a small native view-model.
@@ -304,6 +305,8 @@ class PreparationPage(QWidget):
         generation_layout.addWidget(self.profile_single)
         self.profile_combo = QComboBox()
         self.profile_combo.setAccessibleName("选择备课生成模型")
+        self.profile_combo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.profile_combo.currentTextChanged.connect(self.profile_combo.setToolTip)
         self.profile_combo.hide()
         generation_layout.addWidget(_stacked_field("生成模型", self.profile_combo))
 
@@ -446,6 +449,9 @@ class PreparationPage(QWidget):
         self.history_items.addWidget(self.history_empty)
         root.addWidget(history_card)
         root.addStretch(1)
+        self._card_layouts = (output_layout, form, design_layout, generation_layout,
+                              progress_layout, result_layout, history_layout)
+        self._narrow_form = False
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.editor_scroll = page_scroll(content)
@@ -1200,7 +1206,9 @@ class PreparationPage(QWidget):
         self._saving_payload = None
         self.save_button.setEnabled(True)
         self.image_assets_widget.set_editing_enabled(True)
-        set_status(self.status, "success", "备课草稿已保存；尚未调用模型。")
+        message = ("草稿已另存。保存期间的修改请再保存一次。尚未调用模型。"
+                   if self.isWindowModified() else "备课草稿已保存；尚未调用模型。")
+        set_status(self.status, "success", message)
 
     def _save_failed(self, message: str) -> None:
         self._save_task_id = None
@@ -1917,7 +1925,20 @@ class PreparationPage(QWidget):
             self._activate_current_task()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
-        compact = event.size().width() < 600
+        width = event.size().width()
+        narrow = width < 360
+        if narrow != self._narrow_form:
+            self._narrow_form = narrow
+            margin, padding = (8, 10) if narrow else (28, 18)
+            self.content_layout.setContentsMargins(margin, 10 if narrow else 24, margin, 32)
+            self.content_layout.setSpacing(12 if narrow else 18)
+            for layout in self._card_layouts:
+                inset = 14 if layout is self.output_layout else 16
+                layout.setContentsMargins(padding, inset, padding, inset)
+            self.source_import_button.setText(
+                "添加 Word 与教材…" if narrow else "添加Word内容与教材知识点…"
+            )
+        compact = width < 600
         if compact != self._compact:
             self._compact = compact
             direction = (
@@ -1925,7 +1946,9 @@ class PreparationPage(QWidget):
                 if compact
                 else QBoxLayout.Direction.LeftToRight
             )
-            self.actions.setDirection(direction)
+            # The studio moves these actions to a pinned, width-aware footer.
+            if self.editor_scroll.isAncestorOf(self.save_button):
+                self.actions.setDirection(direction)
             self.timing_layout.setDirection(direction)
             self.output_layout.setDirection(direction)
             self.result_actions.setDirection(direction)

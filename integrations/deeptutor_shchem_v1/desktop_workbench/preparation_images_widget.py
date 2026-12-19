@@ -15,6 +15,7 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QCloseEvent, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -432,8 +433,8 @@ class PreparationImagesWidget(QWidget):
         root.addWidget(self.privacy_label)
         self.image_mode_combo.currentIndexChanged.connect(self._image_mode_changed)
 
-        actions = QHBoxLayout()
-        actions.setSpacing(8)
+        self.image_actions = QHBoxLayout()
+        self.image_actions.setSpacing(8)
         self.add_button = QPushButton("选择图片…")
         self.add_button.setObjectName("QuietButton")
         self.add_button.setAccessibleName("选择本地教学图片")
@@ -444,10 +445,10 @@ class PreparationImagesWidget(QWidget):
         self.remove_button.setAccessibleName("移除选中的教学图片")
         self.remove_button.clicked.connect(self._remove_selected)
         self.remove_image_button = self.remove_button
-        actions.addWidget(self.add_button)
-        actions.addWidget(self.remove_button)
-        actions.addStretch(1)
-        root.addLayout(actions)
+        self.image_actions.addWidget(self.add_button)
+        self.image_actions.addWidget(self.remove_button)
+        self.image_actions.addStretch(1)
+        root.addLayout(self.image_actions)
 
         self.asset_list = QListWidget()
         self.assets_list = self.asset_list
@@ -459,8 +460,10 @@ class PreparationImagesWidget(QWidget):
         self.asset_list.setMinimumWidth(0)
         self.asset_list.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.asset_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.asset_list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.asset_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.asset_list.itemSelectionChanged.connect(self._selection_changed)
+        self.asset_list.hide()
         root.addWidget(self.asset_list)
 
         self.preview = _LocalImagePreview(self)
@@ -473,6 +476,15 @@ class PreparationImagesWidget(QWidget):
         self.status.setAccessibleName("教学图片列表状态")
         root.addWidget(self.status)
         self._update_controls()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        required = (self.add_button.sizeHint().width() + self.image_actions.spacing()
+                    + self.remove_button.sizeHint().width())
+        self.image_actions.setDirection(
+            QBoxLayout.Direction.TopToBottom if event.size().width() < required
+            else QBoxLayout.Direction.LeftToRight
+        )
+        super().resizeEvent(event)
 
     def assets(self) -> list[dict[str, Any]]:
         """Return a payload-safe copy with no local path or image bytes."""
@@ -553,7 +565,7 @@ class PreparationImagesWidget(QWidget):
             )
             return False
         self._assets.append(asset)
-        self._render_assets()
+        self._render_assets(selected_row=len(self._assets) - 1)
         self.assets_changed.emit(self.assets())
         set_status(
             self.status,
@@ -636,7 +648,7 @@ class PreparationImagesWidget(QWidget):
             set_status(self.status, "attention", "这张图片已经添加，无需重复导入。")
             return
         self._assets.append(asset)
-        self._render_assets()
+        self._render_assets(selected_row=len(self._assets) - 1)
         self.assets_changed.emit(self.assets())
         set_status(
             self.status,
@@ -647,17 +659,17 @@ class PreparationImagesWidget(QWidget):
     def _remove_selected(self) -> None:
         if not self._editing_enabled:
             return
-        row = self.asset_list.currentRow()
-        if row < 0 or row >= len(self._assets):
+        row = self._selected_row()
+        if row is None:
             return
         removed = self._assets.pop(row)
-        self._render_assets()
+        self._render_assets(selected_row=row)
         self.assets_changed.emit(self.assets())
         set_status(
             self.status, "success", f"已移除“{removed['caption']}”；可重新选择图片。"
         )
 
-    def _render_assets(self) -> None:
+    def _render_assets(self, *, selected_row: int = 0) -> None:
         self._preview_generation += 1
         self.preview.clear("选择一张图片查看预览。")
         self.asset_list.blockSignals(True)
@@ -677,23 +689,36 @@ class PreparationImagesWidget(QWidget):
                 )
                 self.asset_list.addItem(item)
             if self._assets:
-                self.asset_list.setCurrentRow(0)
+                # Preview the picture just added, or the closest remaining neighbour.
+                self.asset_list.setCurrentRow(min(selected_row, len(self._assets) - 1))
+                self.asset_list.scrollToItem(
+                    self.asset_list.currentItem(), QListWidget.ScrollHint.PositionAtTop
+                )
         finally:
             self.asset_list.blockSignals(False)
+        self.asset_list.setVisible(bool(self._assets))
         if self._assets:
             self.status.setText(f"已添加 {len(self._assets)} 张教学图片。")
         else:
             self.status.setText("尚未添加教学图片。")
         self._selection_changed()
 
+    def _selected_row(self) -> int | None:
+        # Qt retains currentRow() after Ctrl-click clears a selection.
+        item = self.asset_list.currentItem()
+        if item is None or not item.isSelected():
+            return None
+        row = self.asset_list.row(item)
+        return row if 0 <= row < len(self._assets) else None
+
     def _selection_changed(self) -> None:
         self._preview_generation += 1
         generation = self._preview_generation
         self._update_controls()
         self.preview.clear("正在读取当前图片…")
-        row = self.asset_list.currentRow()
-        self.preview.setVisible(0 <= row < len(self._assets))
-        if row < 0 or row >= len(self._assets):
+        row = self._selected_row()
+        self.preview.setVisible(row is not None)
+        if row is None:
             self.preview.clear("尚未选择教学图片。")
             return
         asset = dict(self._assets[row])
@@ -720,7 +745,7 @@ class PreparationImagesWidget(QWidget):
         self.image_mode_combo.setEnabled(can_edit)
         self.privacy_label.setText(self.confirmation_text())
         self.add_button.setEnabled(can_edit and len(self._assets) < self.MAX_ASSETS)
-        self.remove_button.setEnabled(can_edit and self.asset_list.currentRow() >= 0)
+        self.remove_button.setEnabled(can_edit and self._selected_row() is not None)
 
 
 __all__ = [

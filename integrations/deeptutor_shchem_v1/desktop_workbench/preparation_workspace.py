@@ -1,10 +1,28 @@
 """Pin the existing actions, not copies, around the existing preparation editor."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
-from PySide6.QtWidgets import (QHBoxLayout, QLayout, QMenu, QPushButton, QSizePolicy,
-                              QStyle, QStyleOptionButton, QStyleOptionToolButton,
-                              QToolButton, QVBoxLayout, QWidget)
+from itertools import pairwise
+
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QFrame,
+    QHBoxLayout,
+    QLayout,
+    QLineEdit,
+    QMenu,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QStyle,
+    QStyleOptionButton,
+    QStyleOptionToolButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 
 class WrappingControlLayout(QLayout):
@@ -113,11 +131,56 @@ class WrappingControlLayout(QLayout):
         return y - rect.y() + bottom - (self.spacing() if lines else 0)
 
 
+class _StatusArea(QScrollArea):
+    """Keep long feedback scrollable without squeezing the lesson editor."""
+
+    def __init__(self, label):
+        super().__init__()
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWidgetResizable(True)
+        self.setAccessibleName(label.accessibleName())
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.verticalScrollBar().rangeChanged.connect(self._update_focus)
+        label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWidget(label)
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def _update_focus(self, minimum, maximum):
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus if maximum > minimum else Qt.FocusPolicy.NoFocus)
+
+    def minimumSizeHint(self):
+        return QSize(0, self.widget().fontMetrics().height())
+
+    def sizeHint(self):
+        return QSize(0, self.heightForWidth(self.width()))
+
+    def heightForWidth(self, width):
+        line = self.widget().fontMetrics().height()
+        return max(line, min(self.widget().heightForWidth(width), 2 * line))
+
+    def viewportEvent(self, event):
+        if event.type() == QEvent.Type.LayoutRequest:
+            self.verticalScrollBar().setValue(0)
+            self.updateGeometry()
+        return super().viewportEvent(event)
+
+
 class PreparationWorkspace(QObject):
     def __init__(self, page):
         super().__init__(page)
         self.page = page
         self.scroll = page.editor_scroll
+        self.condensed = False
+        self._draft_index = page.content_layout.indexOf(page.open_draft_button)
+        self._outer_spacing = page.layout().spacing()
+        self._after_resize = QTimer(self)
+        self._after_resize.setSingleShot(True)
+        self._after_resize.timeout.connect(self._reveal_editor)
         self.toolbar = QWidget(page)
         self.toolbar.setObjectName('PreparationToolbar')
         self.toolbar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -146,9 +209,28 @@ class PreparationWorkspace(QObject):
         self.results.clicked.connect(self.show_results)
         page.layout().insertWidget(0, self.toolbar)
 
+        self.switches = QWidget(page)
+        self.switches.setObjectName('PreparationToolbar')
+        switches = QHBoxLayout(self.switches)
+        switches.setContentsMargins(6, 4, 6, 4)
+        switches.setSpacing(4)
+        self.position_toggle = self._disclosure('加入位置', '设置教材、讲义选材的加入位置和目标素材')
+        self.tools_toggle = self._disclosure('定位与工具', '定位教学要求、资料与结果，管理备课和模板')
+        for button in (self.position_toggle, self.tools_toggle):
+            switches.addWidget(button, 1)
+            button.clicked.connect(self._choose_panel)
+        self.switches.hide()
+        page.layout().insertWidget(0, self.switches)
+
         self.footer = QWidget(page)
         self.footer.setObjectName('PreparationActionBar')
-        self.footer.setStyleSheet('QWidget#PreparationActionBar {border-top: 1px solid #D9E0DA; background:#FFFFFF;}')
+        # A previous, wider footer must not constrain the next resize before
+        # the new compact labels and spacing can take effect.
+        self.footer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.footer.setStyleSheet(
+            'QWidget#PreparationActionBar {border-top: 1px solid #D9E0DA; background:#FFFFFF;}'
+            'QWidget#PreparationActionBar[compact="true"] QPushButton {padding-left:7px; padding-right:7px;}'
+        )
         layout = QVBoxLayout(self.footer)
         layout.setContentsMargins(28, 8, 28, 10)
         layout.setSpacing(5)
@@ -159,9 +241,8 @@ class PreparationWorkspace(QObject):
             owner.removeItem(page.actions)
         page.actions.setParent(None)
         layout.addLayout(page.actions)
-        self._move_widget(page.status, layout)
-        page.status.setMinimumWidth(0)
-        page.status.setWordWrap(True)
+        self.status_area = _StatusArea(page.status)
+        layout.addWidget(self.status_area)
         self.task_controls = QHBoxLayout()
         for button in (page.stop_button, page.task_action_button,
                        page.revise_content_button, page.recover_returned_button):
@@ -170,6 +251,15 @@ class PreparationWorkspace(QObject):
         self.task_controls.addStretch(1)
         layout.addLayout(self.task_controls)
         page.layout().addWidget(self.footer)
+        for button, key, description in (
+            (page.open_draft_button, QKeySequence.StandardKey.Open, '预览并打开已有备课'),
+            (page.save_button, QKeySequence.StandardKey.Save, '在本机另存一份草稿，保留原版本'),
+        ):
+            shortcut = QShortcut(QKeySequence(key), page)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(button.click)
+            button.setToolTip(f'{description}（{shortcut.key().toString()}）')
         for card in (page.progress_card, page.result_card):
             card.installEventFilter(self)
         self.refresh()
@@ -198,6 +288,93 @@ class PreparationWorkspace(QObject):
             self.primary_layout.addWidget(button)
         self.secondary_layout.addWidget(personal_template)
         self.primary_controls.show()
+        controls = [self.position_toggle, self.tools_toggle, textbook, handout, lesson_design,
+                    self.requirements, self.materials, self.results]
+        if self.page.recovery:
+            controls.extend([self.page.recovery.new_button, self.more])
+        controls.append(personal_template)
+        for current, following in pairwise(controls):
+            QWidget.setTabOrder(current, following)
+
+    @staticmethod
+    def _disclosure(title, description):
+        button = QToolButton()
+        button.setText(title)
+        button.setAccessibleName(title)
+        button.setToolTip(description)
+        button.setCheckable(True)
+        button.setArrowType(Qt.ArrowType.RightArrow)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        return button
+
+    def _choose_panel(self, checked):
+        if checked:
+            other = self.tools_toggle if self.sender() is self.position_toggle else self.position_toggle
+            other.setChecked(False)
+        self._show_panels()
+
+    def focus_position(self):
+        if self.condensed and not self.position_toggle.isChecked():
+            self.position_toggle.click()
+        self.page.material_insertion_target.setFocus()
+
+    def _show_panels(self):
+        for button in (self.position_toggle, self.tools_toggle):
+            button.setArrowType(Qt.ArrowType.DownArrow if button.isChecked() else Qt.ArrowType.RightArrow)
+        self.primary_controls.setVisible(not self.condensed or not self.tools_toggle.isChecked())
+        self.secondary_controls.setVisible(not self.condensed or self.tools_toggle.isChecked())
+        self.page.material_insertion_bar.setVisible(not self.condensed or self.position_toggle.isChecked())
+
+    def fit(self, size):
+        """Reserve space for editing even when the rail leaves only a short, narrow pane."""
+        page = self.page
+        narrow = page._narrow_form
+        condensed = narrow or size.height() < (580 if size.width() < 640 else 480)
+        page.open_draft_button.setText('打开草稿' if narrow else '打开已有备课…')
+        page.textbook_button.setText('选教材' if narrow else '从教材选材')
+        page.handout_button.setText('选讲义' if narrow else '从讲义选材')
+        page.recover_returned_button.setText('修复返回稿…' if size.width() < 400 else '查看已返回内容并修复…')
+        if bool(self.footer.property('compact')) != narrow:
+            self.footer.setProperty('compact', narrow)
+            for button in self.footer.findChildren(QPushButton):
+                button.style().unpolish(button)
+                button.style().polish(button)
+        if condensed != self.condensed:
+            self.condensed = condensed
+            self.switches.setVisible(condensed)
+            self._show_panels()
+            page.layout().setSpacing(0 if condensed else self._outer_spacing)
+            self.primary_layout.setSpacing(4 if condensed else 6)
+            self.toolbar.layout().setContentsMargins(*((6, 0, 6, 6) if condensed else (12, 10, 12, 6)))
+            self.footer.layout().setContentsMargins(*((6, 6, 6, 6) if condensed else (28, 8, 28, 10)))
+            page.actions.setSpacing(4 if condensed else 8)
+            page.heading.setVisible(not condensed)
+            # Keep the same open action, shortcut, dirty-form check and task guards.
+            button = page.open_draft_button
+            focused = button.hasFocus()
+            if condensed:
+                page.actions.insertWidget(0, button)
+            else:
+                page.content_layout.insertWidget(self._draft_index, button)
+            button.show()
+            if focused:
+                button.setFocus()
+        self._after_resize.start(0)
+
+    def _reveal_editor(self):
+        # Reflow above a focused field can move it out of the viewport even
+        # though the scroll position itself did not change.
+        field = self.page.focusWidget()
+        if not isinstance(field, (QLineEdit, QPlainTextEdit, QAbstractSpinBox)):
+            return
+        if not field.hasFocus() or not self.scroll.widget().isAncestorOf(field):
+            return
+        viewport = self.scroll.viewport()
+        top = field.mapTo(viewport, QPoint()).y()
+        if top < 0 or top + field.height() > viewport.height():
+            self.locate(field)
 
     @staticmethod
     def _move_widget(widget, layout):
@@ -209,6 +386,11 @@ class PreparationWorkspace(QObject):
     def locate(self, widget):
         # Only the outer scroll position changes. Inner text cursors, selection
         # and editing scroll positions remain where the teacher left them.
+        if self.condensed and self.tools_toggle.isChecked():
+            self.tools_toggle.setChecked(False)
+            self._show_panels()
+        if widget in (self.page.topic, self.page.materials):
+            widget = widget.parentWidget()
         position = widget.mapTo(self.scroll.widget(), QPoint(0, 0)).y()
         self.scroll.verticalScrollBar().setValue(max(0, position - 16))
 

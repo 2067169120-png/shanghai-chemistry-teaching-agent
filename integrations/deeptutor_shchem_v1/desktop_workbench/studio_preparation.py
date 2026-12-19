@@ -1,21 +1,64 @@
 """Additive studio entry points on the existing preparation generation workflow."""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QMessageBox, QComboBox, QHBoxLayout, QLabel, QSizePolicy, QWidget
-from PySide6.QtCore import Signal
-from .workflow_pages import PreparationPage
-from .components import set_status
+from PySide6.QtCore import QPoint, QRect, QSignalBlocker, Qt, Signal
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QSizePolicy,
+    QStyle,
+    QStyleOptionComboBox,
+    QStylePainter,
+    QWidget,
+)
+
 from ..desktop_composition_insertion import INSERTION_LABELS
+from .components import set_status
+from .workflow_pages import PreparationPage
 
 
 class MaterialInsertionTarget(QComboBox):
     def __init__(self, owner):
         super().__init__(owner)
         self.owner = owner
+        # A long resource title must not set the minimum width of the page.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(140)
+        self.setMinimumContentsLength(6)
+        self.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.setPlaceholderText('先加入素材')
 
     def showPopup(self):
         self.owner.refresh_material_insertion_targets()
+        popup = self.view().window()
+        bounds = QRect(self.owner.mapToGlobal(QPoint()), self.owner.size())
+        bounds = bounds.intersected(self.screen().availableGeometry())
+        if popup is self.window() or bounds.isEmpty():
+            return super().showPopup()
+        popup.setMaximumSize(bounds.size())
         super().showPopup()
+        # A long entry can widen the native popup to the right of a small window.
+        popup.move(
+            max(bounds.left(), min(popup.x(), bounds.right() + 1 - popup.width())),
+            max(bounds.top(), min(popup.y(), bounds.bottom() + 1 - popup.height())),
+        )
+
+    def paintEvent(self, event):
+        if self.currentIndex() < 0:
+            return super().paintEvent(event)
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        field = self.style().subControlRect(
+            QStyle.ComplexControl.CC_ComboBox, option, QStyle.SubControl.SC_ComboBoxEditField, self
+        )
+        option.currentText = self.fontMetrics().elidedText(
+            option.currentText, Qt.TextElideMode.ElideRight, max(0, field.width() - 4)
+        )
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
+        painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
 
 
 class StudioPreparationPage(PreparationPage):
@@ -42,10 +85,12 @@ class StudioPreparationPage(PreparationPage):
         self.personal_template_button.clicked.connect(self.open_personal_teaching_templates)
         self.personal_template_button.setToolTip('选择、预览和管理自己的教学模板。')
         self.textbook_button = QPushButton("从教材选材")
+        self.textbook_button.setAccessibleName("从教材选材")
         self.textbook_button.setObjectName("QuietButton")
         self.textbook_button.setToolTip("按教材章节阅读原页，勾选知识并预览后追加到当前备课。")
         self.textbook_button.clicked.connect(self.open_textbooks)
         self.handout_button = QPushButton('从讲义选材')
+        self.handout_button.setAccessibleName('从讲义选材')
         self.handout_button.setObjectName('QuietButton')
         self.handout_button.setToolTip('先选一份讲义，连续选完整知识、原图和完整题，一批加入本课。')
         self.handout_button.clicked.connect(self.open_handout_materials)
@@ -76,16 +121,13 @@ class StudioPreparationPage(PreparationPage):
         target_layout.addWidget(QLabel('目标素材'))
         self.material_insertion_target = MaterialInsertionTarget(self)
         self.material_insertion_target.setAccessibleName('新批素材之前或之后的目标素材')
-        self.material_insertion_target.setPlaceholderText("加入素材后可选插入位置")
-        self.material_insertion_target.setMinimumWidth(140)
-        self.material_insertion_target.setMinimumContentsLength(12)
-        self.material_insertion_target.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         target_layout.addWidget(self.material_insertion_target, 1)
         insertion.addWidget(target_group)
         self.material_insertion_bar.setToolTip('进入教材或讲义选材前确定位置；整批完整素材及续页一起加入，已有页面保持。')
-        self.layout().insertWidget(1, self.material_insertion_bar)
+        self.layout().insertWidget(self.layout().indexOf(self.workspace.toolbar) + 1, self.material_insertion_bar)
         self.material_insertion_position.currentIndexChanged.connect(self._material_position_changed)
         self.material_insertion_target.currentIndexChanged.connect(self._material_position_changed)
+        self.preparation_target_changed.connect(self._clear_obsolete_target)
         self.refresh_material_insertion_targets()
         self._material_handoff_dialog = None
         self._material_handoff_epoch = 0
@@ -94,8 +136,40 @@ class StudioPreparationPage(PreparationPage):
 
     def _material_position_changed(self, *_):
         self._material_position_epoch += 1
-        self.material_insertion_target.setEnabled(self.material_insertion_position.currentData() != 'end')
+        self._describe_insertion()
         self.preparation_target_changed.emit()
+
+    def _describe_insertion(self):
+        target = self.material_insertion_target
+        mode = self.material_insertion_position.currentData()
+        target.setEnabled(bool(target.count()) and mode != 'end')
+        target.setPlaceholderText('请选择素材' if target.count() else '先加入素材')
+        title = target.currentText() or target.placeholderText()
+        target.setToolTip(title)
+        target.setAccessibleDescription(title)
+        label = '加入位置'
+        if mode != 'end':
+            suffix = '前' if mode == 'before' else '后'
+            label = f'第{target.currentIndex() + 1}项{suffix}' if target.currentIndex() >= 0 else '请选择素材'
+        toggle = self.workspace.position_toggle
+        toggle.setText(label)
+        detail = self.material_insertion_position.currentText()
+        if mode != 'end':
+            detail += f' · {title}'
+        toggle.setToolTip(detail)
+        toggle.setAccessibleDescription(detail)
+
+    def _clear_obsolete_target(self):
+        # Starting a blank lesson can also originate outside the preparation page.
+        if self._lesson_design is None and self.material_insertion_target.count():
+            self._reset_insertion()
+
+    def _reset_insertion(self):
+        self._material_position_epoch += 1
+        with QSignalBlocker(self.material_insertion_position), QSignalBlocker(self.material_insertion_target):
+            self.material_insertion_position.setCurrentIndex(0)
+            self.material_insertion_target.clear()
+            self.refresh_material_insertion_targets()
 
     def refresh_material_insertion_targets(self, *, prefer_session=False):
         rows = (self._lesson_design or {}).get('composition', {}).get('resources', [])
@@ -103,17 +177,22 @@ class StudioPreparationPage(PreparationPage):
         state = getattr(self, '_lesson_editor_session', None)
         if (chosen is None or prefer_session) and isinstance(state, dict) and state.get('design_id') == (self._lesson_design or {}).get('id'):
             chosen = state.get('resource_id')
-        self.material_insertion_target.blockSignals(True)
-        self.material_insertion_target.clear()
-        for index, row in enumerate(rows):
-            title = ' '.join(row['title'].split())
-            self.material_insertion_target.addItem(f'{index+1} · {title}', row['id'])
-        if chosen is not None:
-            self.material_insertion_target.setCurrentIndex(self.material_insertion_target.findData(chosen))
-        self.material_insertion_target.blockSignals(False)
+        target = self.material_insertion_target
+        with QSignalBlocker(target):
+            target.clear()
+            for index, row in enumerate(rows):
+                title = ' '.join(row['title'].split())
+                target.addItem(f'{index+1} · {title}', row['id'])
+                target.setItemData(index, target.itemText(index), Qt.ItemDataRole.ToolTipRole)
+            if chosen is not None:
+                target.setCurrentIndex(target.findData(chosen))
         for index in (1, 2): self.material_insertion_position.model().item(index).setEnabled(bool(rows))
         if not rows: self.material_insertion_position.setCurrentIndex(0)
-        self.material_insertion_target.setEnabled(bool(rows) and self.material_insertion_position.currentData() != 'end')
+        self._describe_insertion()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.workspace.fit(event.size())
 
     def showEvent(self, event):
         self.refresh_material_insertion_targets()
@@ -125,6 +204,8 @@ class StudioPreparationPage(PreparationPage):
         mode = self.material_insertion_position.currentData()
         anchor = self.material_insertion_target.currentData()
         if mode != 'end' and anchor is None:
+            if self.isVisible():
+                self.workspace.focus_position()
             raise ValueError('请先选择加入位置的目标素材。')
         return {'mode': mode, 'anchor_resource_id': anchor,
                 'epoch': self._material_position_epoch, 'draft_id': self._editor_draft_id,
@@ -812,6 +893,7 @@ class StudioPreparationPage(PreparationPage):
         self._form_baseline = self._payload()
         self._editor_work_title = selected_title
         self._editor_draft_id = selected['draft_id']
+        self._reset_insertion()
         self.setWindowModified(False)
         self._preparation_task_id = None
         self._current_task_status = ""
@@ -821,6 +903,7 @@ class StudioPreparationPage(PreparationPage):
         self.result_card.hide()
         set_status(self.status, "success", "备课草稿已载入，可继续修改并另存；生成仍需确认。原草稿未改写，尚未调用模型。")
         self.topic.setFocus()
+        self.workspace.locate(self.topic)
         self.preparation_target_changed.emit()
 
     def _saved(self, receipt):
