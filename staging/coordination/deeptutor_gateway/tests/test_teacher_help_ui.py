@@ -5,11 +5,12 @@ import pytest
 pytest.importorskip('PySide6')
 from PySide6.QtCore import Qt, QRect, QUrl
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QWidget, QDialog, QApplication
+from PySide6.QtWidgets import QWidget, QDialog
 from integrations.deeptutor_shchem_v1.desktop_workbench.app import create_application
 from integrations.deeptutor_shchem_v1.desktop_workbench.teacher_help import TeacherHelpDialog
 from integrations.deeptutor_shchem_v1.desktop_workbench.studio_navigation import HelpDialog, CommandPalette
-from test_desktop_studio_ui import window, settle
+from test_desktop_studio_ui import settle
+from test_desktop_studio_ui import window as window  # noqa: PLC0414
 
 
 class Owner(QWidget):
@@ -102,9 +103,10 @@ def test_html_view_has_no_external_resource_loader(handbook):
 
 def test_real_wide_and_compact_help_geometry(handbook):
     d,owner,app=handbook
-    for width,height,name in ((980,700,'teacher-help-wide.png'),(420,760,'teacher-help-compact.png')):
+    for width,height,name in ((980,700,'teacher-help-wide.png'),(420,760,'teacher-help-compact.png'),
+                              (360,560,'teacher-help-short.png')):
         d.resize(width,height);settle(app)
-        assert d.width()==width
+        assert (d.width(),d.height())==(width,height)
         assert d.view.height()>=150 and d.results.height()>=100
         expected=Qt.Orientation.Vertical if width<680 else Qt.Orientation.Horizontal
         assert d.splitter.orientation()==expected
@@ -112,6 +114,24 @@ def test_real_wide_and_compact_help_geometry(handbook):
             assert d.rect().contains(QRect(widget.mapTo(d,widget.rect().topLeft()),widget.size()))
         screenshot(d,name)
     d.query.setText('找不到的场景');settle(app);screenshot(d,'teacher-help-empty.png')
+
+
+def test_paper_context_and_normalized_shortcuts_open_help_only(window):
+    win, app = window
+    win.navigate("paper")
+    d = TeacherHelpDialog(win)
+    try:
+        d.show()
+        settle(app)
+        assert d.current_scenario.key == "paper"
+        for term, key in (("Ｃｔｒｌ＋６", "lesson"), ("倒计时", "lesson"), ("表内搜索", "exam"),
+                          ("结束选题", "followup"), ("回收站", "save")):
+            d.query.setText(term)
+            assert d.current_scenario.key == key
+            assert win.stack.currentWidget() is win.paper_page
+    finally:
+        d.reject()
+        d.deleteLater()
 
 
 def test_escape_returns_without_navigation(handbook):

@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QApplication, QBoxLayout, QDialog, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QPushButton, QSplitter, QTextBrowser, QVBoxLayout)
-from ..desktop_teacher_scenarios import (SCENARIOS, ALLOWED_ROUTES, search_scenarios,
+from ..desktop_teacher_scenarios import (ALLOWED_ROUTES, search_scenarios,
     checklist_text, scenario_html)
 
 
@@ -19,14 +19,14 @@ class TeacherHelpDialog(QDialog):
         self.current_scenario = None
         self.setWindowTitle('教师使用手册 · 按教学任务查找')
         self.resize(980, 700)
-        self.setMinimumSize(400, 540)
+        self.setMinimumSize(360, 540)
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(10)
         title = QLabel('今天要完成什么？')
         title.setObjectName('PageTitle')
         root.addWidget(title)
-        hint = QLabel('先看准备材料和完成检查，再打开工作区。阅读帮助不会上传资料、调用AI或改写草稿。')
+        self.hint = hint = QLabel('先看准备材料和完成检查，再打开工作区。阅读帮助不会上传资料、调用AI或改写草稿。')
         hint.setWordWrap(True)
         root.addWidget(hint)
         self.query = QLineEdit()
@@ -79,9 +79,10 @@ class TeacherHelpDialog(QDialog):
         stack = getattr(parent, 'stack', None)
         if stack is not None:
             active = next((key for key, page in pages.items() if page is stack.currentWidget()), None)
+            contextual = {'paper': 'paper', 'classroom': 'lesson', 'templates': 'lesson', 'textbooks': 'lesson'}
             for i in range(self.results.count()):
                 scenario = self.results.item(i).data(Qt.ItemDataRole.UserRole)
-                if scenario.route == active:
+                if scenario.route == active or scenario.key == contextual.get(active):
                     self.results.setCurrentRow(i)
                     break
         self.query.setFocus()
@@ -143,8 +144,14 @@ class TeacherHelpDialog(QDialog):
 
     def resizeEvent(self, event):
         compact = event.size().width() < 680
+        short = event.size().height() < 650
+        self.hint.setVisible(not short)
+        self.layout().setContentsMargins(*((10, 8, 10, 8) if compact else (18, 16, 18, 16)))
+        self.layout().setSpacing(6 if short else 10)
         self.splitter.setOrientation(Qt.Orientation.Vertical if compact else Qt.Orientation.Horizontal)
-        self.results.setMaximumHeight(130 if compact else 16777215)
-        self.actions.setDirection(QBoxLayout.Direction.TopToBottom if event.size().width() < 520
+        self.results.setMaximumHeight(104 if short and compact else 130 if compact else 16777215)
+        self.actions.setDirection(QBoxLayout.Direction.TopToBottom if event.size().width() < 520 and not short
                                   else QBoxLayout.Direction.LeftToRight)
+        for button in (self.copy_button, self.open_button, self.close_button):
+            button.setStyleSheet("padding: 6px;" if short and compact else "")
         super().resizeEvent(event)
