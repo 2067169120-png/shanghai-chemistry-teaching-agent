@@ -6,25 +6,75 @@ document reads the same in-memory bytes that the source service has verified.
 
 import re
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QBuffer,
+    QByteArray,
+    QIODevice,
+    QPointF,
+    QRectF,
+    QSignalBlocker,
+    QSizeF,
+    Qt,
+    QTimer,
+    Signal,
+)
+from PySide6.QtGui import QPainter
 from PySide6.QtPdf import QPdfDocument
 from PySide6.QtPdfWidgets import QPdfView
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
-    QToolButton,
+    QSizePolicy,
     QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
 from .tasks import DesktopTaskBridge
+
+
+class _ExcerptPreview(QWidget):
+    """A read-only image from the already checked QPdfDocument, never from a path."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.image = None
+        self.setAccessibleName("索引标注的节选区域，只读预览")
+        self.hide()
+
+    def render_excerpt(self, document, reference):
+        page = reference.first - 1
+        size = document.pagePointSize(page)
+        if size.isEmpty():
+            return False
+        size.scale(QSizeF(2048, 2048), Qt.AspectRatioMode.KeepAspectRatio)
+        full = document.render(page, size.toSize())
+        if full.isNull():
+            return False
+        x0, y0, x1, y1 = reference.box
+        rect = QRectF(x0 * full.width(), y0 * full.height(),
+                      (x1 - x0) * full.width(), (y1 - y0) * full.height())
+        self.image = full.copy(rect.toAlignedRect().intersected(full.rect()))
+        self.update()
+        return not self.image.isNull()
+
+    def paintEvent(self, event):
+        if self.image is None:
+            return
+        target = self.image.rect()
+        target.setSize(self.image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio))
+        target.moveCenter(self.rect().center())
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawImage(target, self.image)
 
 
 class TextbookSourceDialog(QDialog):
@@ -37,6 +87,7 @@ class TextbookSourceDialog(QDialog):
         if reading_mode not in {"concept", "concept_card", "section", "asset", "book", "supplement"} or (reading_mode != "concept" and excerpt is not None):
             raise ValueError("整节或素材阅读不接受知识点摘录或未知阅读范围。")
         self.reading_mode = reading_mode
+        self._embedded = embedded
         if embedded and reading_mode == "concept":
             raise ValueError("知识点摘录请在独立阅读窗口中确认。")
         if allow_current_page_crop and (not embedded or reading_mode != "book"):
@@ -46,9 +97,15 @@ class TextbookSourceDialog(QDialog):
             self.setWindowFlags(Qt.WindowType.Widget)
         self.facade = facade
         self.concept = dict(concept)
+        self._index_reading = reading_mode == "section" and "index_id" in self.concept
         self.tasks = tasks or DesktopTaskBridge(self)
         self._own_tasks = tasks is None
         self._closed = False
+        self._source_task = None
+        self._read_cancelled = False
+        cancelled = getattr(self.tasks, "task_cancelled", None)
+        if cancelled is not None:
+            cancelled.connect(self._source_cancelled)
         self._loaded_pages = False
         self._reading_hint_count = 0
         self._source = None
@@ -67,8 +124,16 @@ class TextbookSourceDialog(QDialog):
             self.setWindowTitle("教材素材 · 只读原页")
         elif reading_mode == 'supplement':
             self.setWindowTitle('教材补充栏目 · 只读原页')
-        self.resize(960, 850)
-        self.setMinimumSize(0, 0) if embedded else self.setMinimumSize(400, 500)
+        if self._index_reading:
+            self.setWindowTitle("五册速查 · 只读原页")
+            bounds = self.screen().availableGeometry()
+            host = parent.window() if parent is not None else self
+            self.resize(min(960, bounds.width() - 24, host.width()),
+                        min(850, bounds.height() - 60, host.height()))
+            self.setMinimumSize(280, 400)
+        else:
+            self.resize(960, 850)
+            self.setMinimumSize(0, 0) if embedded else self.setMinimumSize(400, 500)
         root = QVBoxLayout(self)
         self.heading = QLabel("正在读取已绑定的教材原文件…")
         self.heading.setWordWrap(True)
@@ -113,7 +178,13 @@ class TextbookSourceDialog(QDialog):
         asset_layout.addWidget(self.asset_details, 2)
         self.summary_tabs.addTab(asset_panel, "素材索引（候选）")
         self.summary_tabs.setAccessibleName("教材阅读范围、研读提示与素材索引")
-        if embedded:
+        if self._index_reading:
+            self.summary_tabs.removeTab(2)
+            self.summary_tabs.removeTab(1)
+            self.summary_tabs.setTabBarAutoHide(True)
+            self.summary_tabs.setMinimumHeight(70)
+            self.summary_tabs.setAccessibleName("五册速查原书版本与阅读范围")
+        if embedded or self._index_reading:
             self.reading_details = QToolButton()
             self.reading_details.setText("阅读详情")
             self.reading_details.setAccessibleName("展开或收起阅读范围、研读提示与素材索引")
@@ -122,26 +193,36 @@ class TextbookSourceDialog(QDialog):
             self.reading_details.toggled.connect(self.summary_tabs.setVisible)
             self.reading_details.toggled.connect(lambda checked: self.reading_details.setText("收起详情" if checked else "阅读详情"))
             self.summary_tabs.hide()
+            if self._index_reading:
+                self.reading_details.setAccessibleName("显示或收起原书版本和阅读范围")
+                self.reading_details.setToolTip("查看原书版本、文件名与完整 SHA-256")
         root.addWidget(self.summary_tabs)
-        controls = QHBoxLayout()
-        if embedded:
-            controls.addWidget(self.reading_details)
+        self.controls = QGridLayout()
+        self._stacked_controls = False
+        if embedded or self._index_reading:
+            self.controls.addWidget(self.reading_details, 0, 0)
         self.pages = QComboBox()
         self.pages.setAccessibleName("本节PDF文件页序与印刷页码" if reading_mode == "section" else "知识点关联的PDF文件页序")
         self.pages.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.pages.setMinimumContentsLength(4 if embedded else 10)
+        self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.pages.setToolTip("选择当前阅读范围内的PDF文件页序；完整页码与范围显示在原页下方。")
         self.pages.currentIndexChanged.connect(self._source_page)
-        controls.addWidget(self.pages, 1)
+        self.controls.addWidget(self.pages, 0, 1)
+        self.controls.setColumnStretch(1, 1)
         self.zoom = QComboBox()
         self.zoom.addItems(["适合宽度", "整页", "100%", "150%", "200%"])
         self.zoom.setAccessibleName("教材原页缩放")
+        if embedded or self._index_reading:
+            self.zoom.setStyleSheet("QComboBox { padding-right: 8px; }")
         self.zoom.currentIndexChanged.connect(self._zoom_changed)
-        controls.addWidget(self.zoom)
-        root.addLayout(controls)
+        self.controls.addWidget(self.zoom, 0, 2)
+        root.addLayout(self.controls)
         self.view = QPdfView()
+        if embedded:
+            self.view.setMinimumHeight(190)
         self.view.setAccessibleName("教材原页，只读PDF视图")
         self.view.setPageMode(QPdfView.PageMode.SinglePage)
         self.view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
@@ -152,6 +233,15 @@ class TextbookSourceDialog(QDialog):
         self.view.pageNavigator().currentPageChanged.connect(self._page_changed)
         root.addWidget(self.view, 1)
         navigation = QHBoxLayout()
+        if self._index_reading:
+            self.preview = _ExcerptPreview(self)
+            root.addWidget(self.preview, 1)
+            self.preview_button = QPushButton("查看节选")
+            self.preview_button.setObjectName("QuietButton")
+            self.preview_button.setCheckable(True)
+            self.preview_button.toggled.connect(self._toggle_preview)
+            self.preview_button.hide()
+            navigation.addWidget(self.preview_button)
         self.previous = QPushButton("上一页")
         self.next = QPushButton("下一页")
         self.previous.clicked.connect(
@@ -184,7 +274,9 @@ class TextbookSourceDialog(QDialog):
         )
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
-        if reading_mode == "section":
+        if self._index_reading:
+            self.status.setText("正在核对原书版本与页码…")
+        elif reading_mode == "section":
             self.status.setText("本节阅读依据教材目录。研读提示为候选，待教师核对；阅读不会勾选材料或确认摘录。")
         elif reading_mode == "asset":
             self.status.setText("本窗口只查看所选素材的整页原文。素材尚未裁切、待教师核对；查看不会加入备课材料。")
@@ -198,13 +290,28 @@ class TextbookSourceDialog(QDialog):
         self.excerpt_button.clicked.connect(self._edit_excerpt)
         root.addWidget(self.excerpt_button)
         self.excerpt_button.setVisible(reading_mode == "concept")
-        close = QPushButton("关闭，返回选材")
+        close = QPushButton("返回速查" if self._index_reading else "关闭，返回选材")
         close.setObjectName("QuietButton")
         close.clicked.connect(self.reject)
         root.addWidget(close)
         close.setVisible(not embedded)
         self._set_controls(False)
         QTimer.singleShot(0, self._load)
+
+    def _toggle_preview(self, checked):
+        if checked:
+            reference = self.concept["reference"]
+            if not self._loaded_pages or self.pages.currentData() != reference.first:
+                self.preview_button.setChecked(False)
+                return
+            if self.preview.image is None and not self.preview.render_excerpt(self.document, reference):
+                self.status.setText("节选区域暂时无法渲染，可继续查看整页。")
+                self.preview_button.setChecked(False)
+                return
+        self.preview_button.setText("返回整页" if checked else "查看节选")
+        self.view.setVisible(not checked)
+        self.preview.setVisible(checked)
+        self.zoom.setEnabled(not checked and self._loaded_pages)
 
     def _set_controls(self, enabled):
         for control in (
@@ -315,16 +422,39 @@ class TextbookSourceDialog(QDialog):
                          else self.facade.preparation_textbook_source)
             return operation(self.concept["concept_id"], self.concept["revision"])
 
-        self.tasks.submit(
-            '读取补充栏目原页' if self.reading_mode == 'supplement' else
-            "读取教材素材原页" if self.reading_mode == "asset" else ("读取本节教材原页" if self.reading_mode == "section" else "读取教材原页"),
-            read,
-            on_success=self._source_ready,
-            on_failure=self._failed,
-        )
+        label = {"supplement": "读取补充栏目原页", "asset": "读取教材素材原页",
+                 "section": "读取本节教材原页"}.get(self.reading_mode, "读取教材原页")
+        try:
+            self._source_task = self.tasks.submit(label, read, on_success=self._source_ready, on_failure=self._failed)
+        except RuntimeError:
+            self._failed("教材原页暂时无法读取，请返回后重试。")
+
+    def _source_cancelled(self, task_id, _label):
+        if not self._closed and task_id == self._source_task:
+            self._read_cancelled = True
+            self._failed("已停止读取教材原页，请返回后重新打开。")
+
+    def _matches_note(self, source):
+        from ..desktop_preparation_sources import _digest
+
+        mapping = dict(zip(source["pdf_pages"], source["printed_pages"]))
+        for note in source.get("reading_hints", {}).get("notes", []):
+            if (note.get("id") == self.concept["note_id"]
+                    and note.get("section_key") == self.concept["section_key"]
+                    and note.get("volume_id") == source.get("volume_id")
+                    and note.get("textbook_sha256") == source.get("source_sha256")
+                    and _digest(note) == self.concept["note_revision"]
+                    and note["pdf_pages"][0] == self.concept["initial_pdf_page"]
+                    and [mapping.get(p) for p in note["pdf_pages"]] == note["printed_pages"]):
+                return True
+        return False
 
     def _source_ready(self, source):
-        if self._closed:
+        if self._closed or self._read_cancelled:
+            return
+        self._source_task = None
+        if not isinstance(source, dict) or not isinstance(source.get("pdf_bytes"), bytes):
+            self._failed("教材原页版本未能核对，请刷新后重选。")
             return
         self._source = source
         if self.reading_mode == "book":
@@ -364,10 +494,12 @@ class TextbookSourceDialog(QDialog):
                 + "\n整页定位，尚未裁切。当前窗口不提供摘录或选材。"
             )
         elif self.reading_mode == "section":
-            if "index_id" in self.concept and (
+            if self._index_reading and (
                 source.get("entry_origin") != "textbook_reference_index"
                 or source.get("index_id") != self.concept["index_id"]
                 or source.get("revision") != self.concept["revision"]
+                or not self.concept.get("reference")
+                or not self.concept["reference"].matches_source(source)
             ):
                 self._failed("五册索引版本已变化，请刷新后重新选择。")
                 return
@@ -378,7 +510,16 @@ class TextbookSourceDialog(QDialog):
                         or source.get("revision") != self.concept["revision"])):
                 self._failed("本节阅读范围未能核对，请返回后重新选择。")
                 return
-            pages, printed = source["pdf_pages"], source["printed_pages"]
+            pages, printed = source.get("pdf_pages"), source.get("printed_pages")
+            if (not isinstance(pages, list) or not pages or not isinstance(printed, list)
+                    or len(pages) != len(printed)
+                    or any(type(p) is not int or p < 1 for p in pages + printed)
+                    or "expected_pages" in self.concept and (pages, printed) != self.concept["expected_pages"]):
+                self._failed("本节原页与印刷页码未能核对，请刷新后重选。")
+                return
+            if "note_id" in self.concept and not self._matches_note(source):
+                self._failed("研读提示的版本或原页已变化，请刷新书架后重新选择。")
+                return
             initial_page = self.concept.get("initial_pdf_page")
             if initial_page is not None and (type(initial_page) is not int or initial_page not in pages):
                 self._failed("提示原页不在当前教材节内，请刷新后重选。")
@@ -400,6 +541,12 @@ class TextbookSourceDialog(QDialog):
                 + "\n本窗口只读本节原页。查看不等于教师审核，不会加入备课材料。"
                 + selected_context
             )
+            if self._index_reading:
+                book = self.concept["reference"].book
+                self.heading.setText(book.title + "\n" + title)
+                self.summary.appendPlainText(f"{book.version_label}\n原书 SHA-256\n{book.sha256}")
+                self.status.setText(f"已核对原书 · SHA-256 {book.sha256[:10]}…")
+                self.status.setToolTip(f"{book.version_label}\nSHA-256 {book.sha256}")
         elif self.reading_mode == 'supplement':
             pages, printed = source.get('pdf_pages'), source.get('printed_pages')
             if (source.get('reading_mode') != 'supplement'
@@ -441,16 +588,25 @@ class TextbookSourceDialog(QDialog):
             return
         if status != QPdfDocument.Status.Ready or self._source is None:
             return
+        if self._index_reading and self.document.pageCount() != self.concept["reference"].book.pages:
+            self._failed("原书文件页数与索引版本不符，请核对后重选。")
+            return
         if any(page > self.document.pageCount() for page in self._source["pdf_pages"]):
             self.document.close()
             self._failed("本节目录页序超出教材范围，未打开本节。" if self.reading_mode == "section"
                          else "知识点关联的文件页序超出教材范围，未跳转到其他页面。")
             return
+        if self.reading_mode == "section":
+            # Only diagnose a gap after ruling out a truncated original.
+            pages, printed = self._source["pdf_pages"], self._source["printed_pages"]
+            if any(p != pages[0] + i or printed[i] != printed[0] + i for i, p in enumerate(pages)):
+                self._failed("本节文件页或印刷页不连续，请核对教材目录后刷新。")
+                return
         self._loaded_pages = True
         saved = None
         if self._positions is not None:
-            from ..desktop_textbook_reading_positions import bind_source
             from ..desktop_state import DesktopStateError
+            from ..desktop_textbook_reading_positions import bind_source
             try:
                 self._position_binding = bind_source(self._source)
                 saved = self._positions.lookup(self._position_binding)
@@ -492,6 +648,11 @@ class TextbookSourceDialog(QDialog):
             self.pages.setCurrentIndex(self.pages.findData(saved['pdf_page']))
             self.reading_memory.setText(f"已继续上次阅读 · PDF第{saved['pdf_page']}页")
         self._source_page()
+        if self._index_reading and self.concept["reference"].box:
+            self.previous.hide()
+            self.next.hide()
+            self.preview_button.show()
+            self.preview_button.setChecked(True)
         self._position_ready = self._position_binding is not None
         self._queue_position(self.view.pageNavigator().currentPage())
         if self.reading_mode == "asset":
@@ -573,7 +734,11 @@ class TextbookSourceDialog(QDialog):
                 return
             index = pages.index(page + 1)
             printed = self._source["printed_pages"][index]
-            self.position.setText(f"PDF第{page + 1}页 · 印刷第{printed}页\n本节 {index + 1} / {len(pages)} 页")
+            if self._index_reading:
+                scope = "节选" if self.concept["reference"].box else f"本节 {index + 1} / {len(pages)}"
+                self.position.setText(f"PDF {page + 1} · 印刷 {printed}\n{scope}")
+            else:
+                self.position.setText(f"PDF第{page + 1}页 · 印刷第{printed}页\n本节 {index + 1} / {len(pages)} 页")
             self.pages.blockSignals(True)
             self.pages.setCurrentIndex(index)
             self.pages.blockSignals(False)
@@ -589,8 +754,10 @@ class TextbookSourceDialog(QDialog):
         )
 
     def _update_reading_hints(self, page):
-        from ..desktop_textbook_reading_hints import reading_hints_for_page
+        if self._index_reading:
+            return
         from ..desktop_textbook_assets import textbook_assets_for_page
+        from ..desktop_textbook_reading_hints import reading_hints_for_page
 
         source = self._source or {}
         text, count = reading_hints_for_page(
@@ -609,10 +776,41 @@ class TextbookSourceDialog(QDialog):
         if self._loaded_pages and self._source and type(page) is int and page in self._source["pdf_pages"]:
             self._jump(page - 1)
 
+    def minimumSizeHint(self):
+        hint = super().minimumSizeHint()
+        if self._embedded and self.layout() is not None:
+            hint.setHeight(max(hint.height(), self.layout().minimumHeightForWidth(self.width())))
+        return hint
+
     def resizeEvent(self, event):
         # Keep long notes scrollable without taking the PDF/navigation space on
         # short screens. Leave several readable lines below the tab controls.
-        self.summary_tabs.setMaximumHeight(160 if self.height() < 650 else 220)
+        if self._index_reading:
+            small = self.height() < 550 or self.width() < 400
+            margin = 6 if small else 11
+            self.layout().setContentsMargins(margin, margin, margin, margin)
+            self.layout().setSpacing(4 if small else 6)
+        self.summary_tabs.setMaximumHeight(90 if self._index_reading and self.height() < 550
+                                           else 160 if self.height() < 650 else 220)
+        if hasattr(self, "reading_details"):
+            stacked = self.width() < (500 if self._index_reading else 330)
+            if self._stacked_controls != stacked:
+                self._stacked_controls = stacked
+                self.controls.removeWidget(self.pages)
+                if stacked:
+                    self.controls.addWidget(self.pages, 1, 0, 1, 3)
+                else:
+                    self.controls.addWidget(self.pages, 0, 1)
+            self.previous.setText("上页" if self.width() < 380 else "上一页")
+            self.next.setText("下页" if self.width() < 380 else "下一页")
+            if self.width() < 330:
+                self.previous.setStyleSheet("QPushButton { padding: 8px 5px; }")
+                self.next.setStyleSheet("QPushButton { padding: 8px 5px; }")
+            elif self.previous.styleSheet():
+                self.previous.setStyleSheet("")
+                self.next.setStyleSheet("")
+        if self._embedded and event.size().width() != event.oldSize().width():
+            self.updateGeometry()
         super().resizeEvent(event)
 
     def _zoom_changed(self, index):
@@ -628,6 +826,14 @@ class TextbookSourceDialog(QDialog):
 
     def _failed(self, message):
         if not self._closed:
+            self._source_task = None
+            if self._index_reading:
+                self.preview.image = None
+                for control in (self.preview_button, self.preview, self.summary_tabs, self.reading_details,
+                                self.pages, self.zoom, self.view, self.previous, self.position, self.next):
+                    control.hide()
+                self.summary.clear()
+                self.status.setObjectName("StatusAttention")
             self._position_timer.stop()
             self._pending_position = self._position_binding = None
             self._position_ready = False
@@ -643,8 +849,17 @@ class TextbookSourceDialog(QDialog):
             self.reading_state_changed.emit()
 
     def _release(self):
+        if self._closed:
+            return
         self._save_position()
         self._closed = True
+        if self._source_task is not None and hasattr(self.tasks, "cancel"):
+            self.tasks.cancel(self._source_task)
+            self._source_task = None
+        if self._index_reading:
+            self.preview.image = None
+            self.preview_button.setEnabled(False)
+        self._loaded_pages = False
         self._set_controls(False)
         self.document.close()
         self.buffer.close()
