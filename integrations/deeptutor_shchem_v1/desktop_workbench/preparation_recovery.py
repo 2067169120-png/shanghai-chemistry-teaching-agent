@@ -5,16 +5,26 @@ from copy import deepcopy
 from datetime import datetime
 
 from PySide6.QtCore import QObject, Qt, QTimer
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
-from ..desktop_editor_recovery import PreparationRecoveryStore, validate_editor_payload
+from ..desktop_editor_recovery import (
+    PreparationRecoveryConflict,
+    PreparationRecoveryStore,
+    validate_editor_payload,
+)
 
 
 def apply_editor_payload(page, payload):
     """Restore only editor fields, including partial text and image roles."""
     payload = validate_editor_payload(payload)
     periods, minutes = payload["lesson_timing"].replace("分钟", "").replace("课时", "").split("×")
-    from copy import deepcopy
     page._lesson_design = deepcopy(payload.get("lesson_design"))
     page.output_kind.setCurrentIndex(page.output_kind.findData(payload["output_kind"]))
     page.topic.setText(payload["topic"])
@@ -47,6 +57,7 @@ class PreparationRecoveryController(QObject):
         self._inflight = False
         self._closed = False
         self._blocked = False
+        self._conflict = False
         self.panel = QWidget(page)
         layout = QVBoxLayout(self.panel)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -76,7 +87,7 @@ class PreparationRecoveryController(QObject):
                 page.setWindowModified(self._last_saved[1])
                 self.status.setText("已恢复上次编辑（" + self._stamp(record["saved_at"]) +
                                     "）。未调用模型；图片引用已保留，原图缺失仍须重新关联。")
-        except Exception:
+        except (ValueError, TypeError, OSError, RuntimeError, KeyError, OverflowError):
             apply_editor_payload(page, self.default)
             self._blocked = True
             self.status.setText("上次恢复副本无法完整读取，已保留原文件且暂停自动覆盖。仍可正式保存草稿；请先备份并检查个人目录 recovery/preparation.v1.json。")
@@ -88,8 +99,8 @@ class PreparationRecoveryController(QObject):
     @staticmethod
     def _stamp(value):
         try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().strftime("%m-%d %H:%M:%S")
-        except ValueError:
+            return datetime.fromisoformat(value).astimezone().strftime("%m-%d %H:%M:%S")
+        except (ValueError, OSError, OverflowError):
             return "保存时间待核对"
 
     def _snapshot(self):
@@ -101,7 +112,7 @@ class PreparationRecoveryController(QObject):
             return
         snapshot = self._snapshot()
         self.page.setWindowModified(snapshot[1])
-        if self._blocked or self._inflight or snapshot == self._last_saved:
+        if self._blocked or self._conflict or self._inflight or snapshot == self._last_saved:
             return
         self._sequence += 1
         sequence = self._sequence
@@ -118,47 +129,62 @@ class PreparationRecoveryController(QObject):
         if self._closed or sequence != self._sequence or value is None:
             return
         self._last_saved = deepcopy(snapshot)
+        if self._snapshot() != snapshot:
+            self.status.setText("恢复副本已更新。刚才的新修改将在下次自动保存时写入。")
+            return
         self.status.setText("本机恢复副本已更新 · " + self._stamp(value["saved_at"]) +
                             (" · 尚有修改未另存正式草稿。" if snapshot[1] else " · 当前表单与已保存版本一致。"))
 
-    def _failed(self, sequence, _message):
+    def _failed(self, sequence, message):
         self._inflight = False
         if not self._closed and sequence == self._sequence:
-            self.status.setText("恢复副本保存失败。请检查磁盘空间和目录权限，或点击“立即保存恢复副本”重试；退出前会再次检查。")
+            if message == PreparationRecoveryConflict.message_zh:
+                self._conflict = True
+                self.status.setText(message)
+                return
+            self.status.setText("恢复副本保存失败。请检查磁盘空间和目录权限，或在“恢复选项”中重试。退出前会再次检查。")
 
     def flush(self):
         """Final synchronous snapshot; sequence ordering defeats a late worker."""
         snapshot = self._snapshot()
         if self._blocked:
             return snapshot == (self.default, False)
-        if snapshot == self._last_saved and not self._inflight:
+        if snapshot == self._last_saved and not self._inflight and not self._conflict:
             return True
         self._sequence += 1
         try:
             value = self.store.save(snapshot[0], dirty=snapshot[1], sequence=self._sequence)
-        except Exception:
-            self._failed(self._sequence, "")
+        except (ValueError, TypeError, OSError, RuntimeError, OverflowError) as exc:
+            self._failed(self._sequence, getattr(exc, "message_zh", ""))
             return False
+        self._conflict = False
         self._last_saved = deepcopy(snapshot)
         if value is not None:
             self.status.setText("本机恢复副本已更新 · " + self._stamp(value["saved_at"]) + "。没有生成或覆盖正式草稿。")
         return True
 
     def prepare_close(self):
+        """Check the editor without stopping recovery if another page vetoes exit."""
+        if self._closed:
+            return True
         while not self.flush():
+            reason = (PreparationRecoveryConflict.message_zh if self._conflict
+                      else "本机恢复副本未能保存。")
             choice = QMessageBox.warning(
                 self.page, "最新备课尚未保存在恢复副本中",
-                "本机恢复副本未能保存。取消退出可继续编辑；重试会再次保存；放弃仅表示退出时不保留本次最新修改，原有草稿不变。",
+                reason + "取消可返回编辑。重试会再次保存。放弃会退出并丢弃本窗口未保存的修改，已保存的草稿不变。",
                 QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
-            if choice == QMessageBox.StandardButton.Cancel:
-                return False
             if choice == QMessageBox.StandardButton.Discard:
                 break
+            if choice != QMessageBox.StandardButton.Retry:
+                return False
+        return True
+
+    def finish_close(self):
         self._closed = True
         self.timer.stop()
-        return True
 
     def new_blank(self):
         if self.page.studio_busy() or self._blocked:
@@ -175,9 +201,13 @@ class PreparationRecoveryController(QObject):
         self._sequence += 1
         try:
             self.store.save(self.default, dirty=False, sequence=self._sequence)
-        except Exception:
+        except PreparationRecoveryConflict as exc:
+            self._failed(self._sequence, exc.message_zh)
+            return
+        except (ValueError, TypeError, OSError, RuntimeError, OverflowError):
             self.status.setText("空白备课未能保存，原表单和恢复副本保留。")
             return
+        self._conflict = False
         apply_editor_payload(self.page, self.default)
         self.page._form_baseline = deepcopy(self.default)
         if hasattr(self.page, '_editor_work_title'):

@@ -5,6 +5,7 @@ only: loading this file neither opens missing source documents nor calls a model
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -15,6 +16,8 @@ from copy import deepcopy
 from pathlib import Path
 
 from .desktop_state import utc_now
+from .desktop_state_locking import process_state_lock
+from .json_codec import strict_json_loads
 
 SCHEMA = "shchem.preparation-recovery.v1"
 MAX_BYTES = 16 * 1024 * 1024
@@ -25,6 +28,15 @@ _IMAGE_FIELDS = {"asset_id", "sha256", "caption", "source", "purpose", "content_
 
 class PreparationRecoveryError(ValueError):
     pass
+
+
+class PreparationRecoveryConflict(PreparationRecoveryError):
+    """The editor did not open the copy it is about to replace."""
+
+    message_zh = "恢复副本已在别处更改。本窗口的修改仍在编辑区，请先点“保存草稿”另存。"
+
+    def __init__(self):
+        super().__init__(self.message_zh)
 
 
 def validate_editor_payload(payload) -> dict:
@@ -75,22 +87,42 @@ class PreparationRecoveryStore:
         self.path = self.root / "preparation.v1.json"
         self._lock = threading.RLock()
         self._sequence = -1
+        # An editor may create a missing record. Existing records must first
+        # be opened and validated, including on the first save after launch.
+        self._revision: bytes | None = None
+
+    def _read_bytes(self) -> bytes | None:
+        try:
+            with self.path.open("rb") as handle:
+                data = handle.read(MAX_BYTES + 1)
+        except FileNotFoundError:
+            return None
+        if len(data) > MAX_BYTES:
+            raise PreparationRecoveryError("恢复副本过大，未覆盖原文件。")
+        return data
+
+    @staticmethod
+    def _digest(data: bytes | None) -> bytes | None:
+        return None if data is None else hashlib.sha256(data).digest()
 
     def load(self) -> dict | None:
         with self._lock:
-            if not self.path.exists():
-                return None
             try:
-                if self.path.stat().st_size > MAX_BYTES:
-                    raise PreparationRecoveryError("恢复副本过大，未覆盖原文件。")
-                value = json.loads(self.path.read_text(encoding="utf-8"))
+                data = self._read_bytes()
+                if data is None:
+                    self._revision = None
+                    return None
+                value = strict_json_loads(data)
                 if (not isinstance(value, dict) or set(value) != {"schema_version", "saved_at", "dirty", "payload"}
                         or value.get("schema_version") != SCHEMA
                         or type(value.get("dirty")) is not bool or not isinstance(value.get("saved_at"), str)):
                     raise PreparationRecoveryError("恢复副本格式或版本不受支持，原文件保留。")
                 value["payload"] = validate_editor_payload(value.get("payload"))
+                self._revision = self._digest(data)
                 return value
-            except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            except PreparationRecoveryError:
+                raise
+            except (OSError, ValueError, TypeError) as exc:
                 raise PreparationRecoveryError("恢复副本无法读取，原文件保留；请勿直接覆盖。") from exc
 
     def save(self, payload, *, dirty: bool, sequence: int) -> dict | None:
@@ -114,8 +146,14 @@ class PreparationRecoveryStore:
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.replace(temporary, self.path)
-                temporary = None
+                # Sequence numbers fence delayed jobs in this editor only.
+                # Compare the opened bytes under a common lock for all windows.
+                with process_state_lock(self.path):
+                    if self._digest(self._read_bytes()) != self._revision:
+                        raise PreparationRecoveryConflict()
+                    os.replace(temporary, self.path)
+                    temporary = None
+                    self._revision = self._digest(data)
             except OSError as exc:
                 raise PreparationRecoveryError("恢复副本保存失败，请检查磁盘空间和目录权限。") from exc
             finally:

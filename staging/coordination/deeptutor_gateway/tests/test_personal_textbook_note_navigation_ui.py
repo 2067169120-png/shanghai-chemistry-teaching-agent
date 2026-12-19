@@ -667,24 +667,34 @@ def test_close_dialog_default_and_escape_are_return_to_edit(panel, monkeypatch):
     assert seen == [('返回编辑', '返回编辑', ['返回编辑', '放弃未保存修改并关闭'])]
 
 
-def test_main_close_actual_method_on_fake_owner_preflights_before_any_shutdown():
+@pytest.mark.parametrize("paper_ready", [False, True])
+def test_main_close_actual_method_on_fake_owner_preflights_before_any_shutdown(paper_ready):
     from integrations.deeptutor_shchem_v1.desktop_workbench.main_window import TeacherWorkbenchWindow
     calls = []
-    owner = SimpleNamespace(preparation_page=SimpleNamespace(recovery=None),
+    owner = SimpleNamespace(
+        paper_page=SimpleNamespace(prepare_leave=lambda: calls.append('paper-preflight') or paper_ready),
+        preparation_page=SimpleNamespace(recovery=None),
         textbook_page=SimpleNamespace(prepare_close=lambda: calls.append('textbook-preflight') or False),
         navigate=lambda route: calls.append(('navigate', route)),
         _save_window_state=lambda: pytest.fail('must not persist state after close refusal'))
     event = QCloseEvent()
     TeacherWorkbenchWindow.closeEvent(owner, event)
     assert not event.isAccepted()
-    assert calls == ['textbook-preflight', ('navigate', 'textbooks')]
+    if paper_ready:
+        assert calls == ['paper-preflight', 'textbook-preflight', ('navigate', 'textbooks')]
+    else:
+        assert calls == ['paper-preflight', ('navigate', 'paper')]
 
 
 def test_main_close_approved_actual_method_order_on_fake_owner():
     from integrations.deeptutor_shchem_v1.desktop_workbench.main_window import TeacherWorkbenchWindow
     calls = []
     owner = SimpleNamespace(
-        preparation_page=SimpleNamespace(recovery=None, _cancel_textbook_image_import=lambda: calls.append('cancel-image')),
+        paper_page=SimpleNamespace(prepare_leave=lambda: calls.append('paper-preflight') or True),
+        preparation_page=SimpleNamespace(
+            recovery=SimpleNamespace(prepare_close=lambda: calls.append('preparation-preflight') or True,
+                                     finish_close=lambda: calls.append('stop-recovery')),
+            _cancel_textbook_image_import=lambda: calls.append('cancel-image')),
         textbook_page=SimpleNamespace(prepare_close=lambda: calls.append('textbook-preflight') or True,
                                       close=lambda: calls.append('child-close')),
         _save_window_state=lambda: calls.append('save-window'),
@@ -696,7 +706,8 @@ def test_main_close_approved_actual_method_order_on_fake_owner():
     event = QCloseEvent()
     TeacherWorkbenchWindow.closeEvent(owner, event)
     assert event.isAccepted() and owner._textbook_context_closed
-    assert calls == ['textbook-preflight', 'save-window', 'stop-timer', ('enabled', False),
+    assert calls == ['paper-preflight', 'preparation-preflight', 'textbook-preflight',
+                     'stop-recovery', 'save-window', 'stop-timer', ('enabled', False),
                      'child-close', 'cancel-image', 'stop-readers', ('shutdown', 5000), 'facade-shutdown']
 
 

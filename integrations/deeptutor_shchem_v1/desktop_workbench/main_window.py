@@ -788,13 +788,17 @@ class TeacherWorkbenchWindow(QMainWindow):
             self.navigate("paper")
             event.ignore()
             return
-        if self.preparation_page.recovery is not None and not self.preparation_page.recovery.prepare_close():
+        recovery = self.preparation_page.recovery
+        if recovery is not None and not recovery.prepare_close():
+            self.navigate("preparation")
             event.ignore()
             return
         if not self.textbook_page.prepare_close():
             self.navigate('textbooks')
             event.ignore()
             return
+        if recovery is not None:
+            recovery.finish_close()
         self._save_window_state()
         self._textbook_context_closed = True
         self._textbook_context_timer.stop()
