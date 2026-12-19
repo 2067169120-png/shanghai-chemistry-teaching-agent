@@ -1,5 +1,6 @@
 """Run the shipping binary in a copied directory with no developer Python path."""
 from __future__ import annotations
+import argparse
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -7,6 +8,7 @@ from importlib import metadata
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -17,10 +19,51 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = '沪上化学智研台'
 
 
+def verification_context(root, environment):
+    """Keep local trials separate from release assets and label them with the real source."""
+    output = Path(root).resolve() if root else ROOT
+    sha = environment.get('SHCHEM_SOURCE_SHA') or environment.get('GITHUB_SHA')
+    if not sha:
+        sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    if not re.fullmatch('[a-fA-F0-9]{40}', sha):
+        raise ValueError('Expected a full source commit')
+    run = environment.get('GITHUB_RUN_ID') or None
+    if not run and not root:
+        raise ValueError('Use --output-root with a fresh directory for local verification')
+    return output, sha, run
+
+
+def build_metadata(version, sha, run):
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+        raise ValueError('Invalid desktop version')
+    marker = '' if run else f'-local-{sha[:12]}'
+    name = f'ShanghaiChem-{version}{marker}-Windows-x64'
+    metadata = {'version': version, 'source_commit': sha, 'workflow_run': run, 'trial': True}
+    return name, metadata
+
+
 def main():
-    package = Path(sys.argv[1]).resolve()
-    qa = ROOT/'package-qa'
-    qa.mkdir(exist_ok=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('package', type=Path)
+    parser.add_argument('--output-root', type=Path, help='Parent of package-qa and release-assets')
+    parser.add_argument('--office-program', type=Path, help='Optional local LibreOffice program folder')
+    args = parser.parse_args()
+    package = args.package.resolve()
+    if not (package / (APP + '.exe')).is_file() or not (package / '_internal').is_dir():
+        raise ValueError('Expected a complete Windows desktop package')
+    output, sha, run_id = verification_context(args.output_root, os.environ)
+    if output.is_relative_to(package):
+        raise ValueError('Verification output cannot be placed inside the package')
+    if args.office_program and not (args.office_program / 'soffice.exe').is_file():
+        raise ValueError('The selected Office directory must contain soffice.exe')
+    sys.path.insert(0, str(ROOT))
+    from integrations.deeptutor_shchem_v1.desktop_version import DESKTOP_VERSION
+    archive_name, build = build_metadata(DESKTOP_VERSION, sha, run_id)
+    qa = output / 'package-qa'
+    release = output / 'release-assets'
+    if (release / (archive_name + '.zip')).exists():
+        raise FileExistsError('An archive with this name already exists')
+    qa.mkdir(parents=True, exist_ok=args.output_root is None)
     notices = package/'THIRD_PARTY_LICENSES'
     notices.mkdir(exist_ok=True)
     names = ('PySide6','PySide6_Essentials','PySide6_Addons','shiboken6','Pillow','python-docx',
@@ -42,19 +85,27 @@ def main():
     (package/'COMPONENTS.json').write_text(json.dumps(versions,indent=2),encoding='utf-8')
     fonts=[str(p.relative_to(package)) for p in package.rglob('*') if p.suffix.lower() in ('.ttf','.ttc','.otf','.woff','.woff2')]
     assert not fonts, 'Do not redistribute system/font files: '+str(fonts)
-    (package/'使用前请读.txt').write_text('沪上化学智研台 0.1.101 Windows x64 试用版\n请先完整解压，再双击“沪上化学智研台.exe”。不要单独移动EXE或_internal。\n无需另装Python。真实DOCX分页需要本机LibreOffice或Microsoft Word。\n不含教材、题库、模型密钥。首次打开空库正常；设置中的本机检查按功能说明缺项。\n未进行数字签名，请核对GitHub Release来源与SHA256，勿关闭系统防护。\n旧VBS可能打开旧版。已有源码旁题库不会自动复制进此程序；可继续使用源码环境或明确配置原工作区。\n',encoding='utf-8')
+    (package/'使用前请读.txt').write_text(
+        f'沪上化学智研台 · Windows x64 测试构建\n程序内版本号 {DESKTOP_VERSION}，源码提交 {sha}。\n'
+        '请完整解压，保留 _internal 目录，双击“沪上化学智研台.exe”。无需另装 Python。\n'
+        '本包包含教材速查索引，不附教材原书、个人草稿、学生资料或模型配置。\n'
+        '原书阅读需要匹配版本的本地 PDF。真实试卷分页需要 LibreOffice 或 Microsoft Word。\n'
+        '直接启动会沿用当前用户的本地工作台资料。请用设置中的本机检查确认路径。\n'
+        '本包未签名。使用前请核对交付清单中的 SHA-256，保留系统防护。\n', encoding='utf-8')
     with tempfile.TemporaryDirectory(prefix='shchem-detached-') as temporary:
         temp=Path(temporary)
         detached=temp/'app'
         shutil.copytree(package,detached)
         exe=detached/(APP+'.exe')
         env=os.environ.copy()
-        for key in ('PYTHONHOME','PYTHONPATH','SHCHEM_WORKSPACE_ROOT','QT_QPA_PLATFORM','QT_PLUGIN_PATH','QML2_IMPORT_PATH'):
+        for key in ('PYTHONHOME','PYTHONPATH','PYTHONPYCACHEPREFIX','SHCHEM_WORKSPACE_ROOT',
+                    'QT_QPA_PLATFORM','QT_PLUGIN_PATH','QML2_IMPORT_PATH','QT_SCALE_FACTOR'):
             env.pop(key,None)
         system_root = os.environ.get('SystemRoot') or os.environ.get('SYSTEMROOT')
         if not system_root:
             raise RuntimeError('Windows system directory is unavailable')
         env['PATH']=os.pathsep.join((str(Path(system_root)/'System32'),system_root))
+        env['GITHUB_SHA'] = sha
         env['LOCALAPPDATA']=str(temp/'profile')
         normal=subprocess.Popen([str(exe)],cwd=temp,env=env)
         found=[]
@@ -88,13 +139,18 @@ def main():
         assert not errors, 'Normal executable wrote startup error'
         probe=temp/'probe'
         env['QT_QPA_PLATFORM']='offscreen'
-        run=subprocess.run([str(exe),'--verify-package',str(probe)],cwd=temp,env=env,timeout=240)
+        if args.office_program:
+            env['PATH'] += os.pathsep + str(args.office_program.resolve())
+        run=subprocess.run([str(exe),'--verify-package',str(probe)],cwd=temp,env=env,timeout=420)
         if probe.exists(): shutil.copytree(probe,qa/'probe',dirs_exist_ok=True)
         for file in (temp/'profile').rglob('startup-error.log'):
             shutil.copyfile(file,qa/'probe-startup-error.log')
         assert run.returncode==0, 'Packaged smoke failed; see collected diagnostic'
         report=json.loads((probe/'package-probe.json').read_text(encoding='utf-8'))
         assert report['frozen'] and report['module_origin']=='bundle'
+        assert report['version'] == DESKTOP_VERSION
+        assert report['teacher_desk']['home_search'] and report['teacher_desk']['compact_timer']
+        assert report['teacher_desk']['textbook_books'] == 5
         assert report['pdf_pages'] and not report['uncaught_errors']
         restored_name=(probe/'backup-demo/restored-directory.txt').read_text(encoding='utf-8').strip()
         restored=probe/'backup-demo'/restored_name
@@ -176,14 +232,13 @@ def main():
             shutil.copyfile(file,qa/'lesson-import-startup-error.log')
         assert imported_run.returncode == 0, 'Packaged existing-result import and restored lesson outputs failed'
         report['lesson_import'] = json.loads((imported_target/'lesson-import-probe.json').read_text(encoding='utf-8'))
-        report.update(source_commit=os.environ.get('SHCHEM_SOURCE_SHA', os.environ['GITHUB_SHA']),workflow_run=os.environ['GITHUB_RUN_ID'],
+        report.update(source_commit=sha,workflow_run=run_id,
             executable_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),normal_native_start_and_close=True,detached_directory=True,
             cleared_python_and_workspace_environment=True,system_fonts_bundled=False)
         (qa/'package-verification.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-    (package/'BUILD.json').write_text(json.dumps({'version':'0.1.101','source_commit':os.environ.get('SHCHEM_SOURCE_SHA', os.environ['GITHUB_SHA']),
-        'workflow_run':os.environ['GITHUB_RUN_ID'],'trial':True},indent=2),encoding='utf-8')
-    release=ROOT/'release-assets';release.mkdir(exist_ok=True)
-    shutil.make_archive(str(release/'ShanghaiChem-0.1.101-Windows-x64'),'zip',package.parent,package.name)
+    (package/'BUILD.json').write_text(json.dumps(build,indent=2),encoding='utf-8')
+    release.mkdir(parents=True,exist_ok=True)
+    shutil.make_archive(str(release/archive_name),'zip',package.parent,package.name)
 
 
 if __name__=='__main__': main()

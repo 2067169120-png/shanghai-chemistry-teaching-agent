@@ -15,7 +15,7 @@ import traceback
 
 def run_probe(output, *, lite=False):
     from PySide6.QtCore import QTimer, QRect
-    from PySide6.QtWidgets import QApplication,QDialog,QDoubleSpinBox,QLineEdit,QDialogButtonBox
+    from PySide6.QtWidgets import QApplication,QDoubleSpinBox,QLineEdit,QDialogButtonBox
     from .desktop_workbench.app import create_application
     from .desktop_workbench.main_window import TeacherWorkbenchWindow
     from .desktop_workbench.exam_dashboard import ExamDashboard
@@ -61,10 +61,22 @@ def run_probe(output, *, lite=False):
             d.tabs.setCurrentWidget(d.followup_panel);settle();capture(d,'closure-panel.png')
             # Test the real existing explorer, not a replacement recommendation table.
             d.close();d.deleteLater();settle()
-            win.open_exam_practice({'exam_id':exam['id'],'task_id':task['id'],'lane':'word_native','knowledge':'K09','label':'反应方向、限度和速率进阶'})
+            assert win.open_exam_practice({'exam_id':exam['id'],'task_id':task['id'],'lane':'word_native','knowledge':'K09','label':'反应方向、限度和速率进阶'})
             page=win.library_page
-            settle(lambda:not page._loading and len(page.cards)==2 and page.cards[0].ready)
-            page.cards[0].add.click();settle(lambda:len(f.basket())==1 and not page._adding)
+            settle(lambda: not page._loading)
+            assert page.scope.currentData() == 'unified' and page.selected_sources() == ('word_native',)
+            assert page.filters == {'knowledge': {'K09'}}
+            assert len(page.cards) == 2 and len(wordrows) == 2, page.result_summary.text()
+            assert {c.entry['key'] for c in page.cards} == {r['key'] for r in wordrows}
+            # Unified results load a complete source only after an explicit open.
+            card = next(c for c in page.cards if c.entry['key'] == wordrows[0]['key'])
+            assert page._reader is None and not card.add.isEnabled()
+            card.open.click()
+            settle(lambda: card.ready)
+            assert card.add.isEnabled()
+            card.add.click()
+            settle(lambda: not page._adding)
+            assert len(f.basket()) == 1
             capture(win,'closure-library.png')
             chosen=f.basket()[0]['key']
             # An unrelated second basket entry must never enter the task export.
