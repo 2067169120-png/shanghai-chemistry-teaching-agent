@@ -46,7 +46,7 @@ from .desktop_preparation_images import (
     verify_image_bytes,
 )
 from .desktop_preparation_limits import MAX_MATERIALS
-from .desktop_word_question_attributes import load_attribute_catalog
+from . import desktop_word_question_attributes as word_attributes
 from .desktop_word_question_filters import chapter_filter_id, section_filter_id
 from .intake_batches_v2 import CandidateCAS, candidate_sha256, strict_json_loads
 
@@ -62,6 +62,35 @@ class PersonalVisualQuestionError(ValueError):
         self.message_zh = message
         self.code = "personal_visual_question_invalid"
         super().__init__(message)
+
+
+def load_attribute_catalog(workspace_root):
+    """Allow basic personal labels without fabricating a textbook mapping."""
+    try:
+        return word_attributes.load_attribute_catalog(workspace_root, allow_builtin=True)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise PersonalVisualQuestionError(
+            "本地知识分类或教材目录无法读取，请核对已安装的目录文件后重新读取。"
+        ) from exc
+
+
+def pending_visual_batch_count(drafts):
+    """Only count receipts with an explicit image queue, never as search hits."""
+    batches = set()
+    for draft in drafts.values():
+        if not isinstance(draft, Mapping) or draft.get("kind") != "desktop_visual_import_v2":
+            continue
+        receipt = draft.get("receipt")
+        batch = draft.get("batch_id")
+        if not isinstance(receipt, Mapping) or not isinstance(batch, str) or not _BATCH.fullmatch(batch):
+            continue
+        status = draft.get("visual_status")
+        count = receipt.get("visual_queue_count")
+        if (status in ("awaiting_visual_provider", "awaiting_teacher_confirmation", "failed")
+                and receipt.get("batch_id") == batch and receipt.get("visual_status") == status
+                and type(count) is int and count > 0):
+            batches.add(batch)
+    return len(batches)
 
 
 def _digest(value):
@@ -359,11 +388,12 @@ class PersonalVisualQuestionService:
                 result[-1]["caption"] = result[-1]["caption"].replace("AI识别范围待核对", "个人裁剪范围·未作化学审核")
         return result
 
-    def _rows(self, batch_id, snapshot, pages, crop_records=None):
+    def _rows(self, batch_id, snapshot, pages, crop_records=None, *, taxonomy=None):
         candidate = snapshot["candidate"]
         evidence, crop_states = self._effective_evidence(batch_id, snapshot, pages, crop_records)
         paper = candidate["paper"]
-        taxonomy = load_attribute_catalog(self.facade.paths.workspace_root)
+        if taxonomy is None:
+            taxonomy = load_attribute_catalog(self.facade.paths.workspace_root)
         known_knowledge = {row["id"] for row in taxonomy["knowledge_points"]}
         curriculum_references = _curriculum_references(taxonomy["nodes"])
         result = []
@@ -489,20 +519,23 @@ class PersonalVisualQuestionService:
     def catalog(self, batch_id=None):
         items, warnings = [], []
         unavailable_batches = 0
+        taxonomy = load_attribute_catalog(self.facade.paths.workspace_root)
+        drafts = self.state.snapshot().get("drafts", {})
         batches = [batch_id] if batch_id is not None else [
-            value["batch_id"] for value in self.state.snapshot().get("drafts", {}).values()
+            value["batch_id"] for value in drafts.values()
             if isinstance(value, dict) and value.get("kind") == "desktop_visual_import_v2"
             and value.get("visual_status") == "completed"
         ]
         for batch in dict.fromkeys(batches):
             try:
                 snapshot, pages = self._batch(batch)
-                items.extend(self._rows(batch, snapshot, pages))
+                items.extend(self._rows(batch, snapshot, pages, taxonomy=taxonomy))
             except Exception as exc:  # noqa: BLE001 - isolate one unavailable saved batch
                 unavailable_batches += 1
                 warnings.append(getattr(exc, "message_zh", "一批已识别图片暂时无法读取；请到导入历史核对。"))
+        if items:
+            warnings.extend(taxonomy.get("warnings", ()))
         options = {group: {} for group in _GROUPS}
-        taxonomy = load_attribute_catalog(self.facade.paths.workspace_root)
         names = {row["id"]: row["name"] for row in taxonomy["knowledge_points"]}
         names.update(GRADE_LABELS)
         names.update(EXAM_TYPE_LABELS)
@@ -533,7 +566,7 @@ class PersonalVisualQuestionService:
                     options[group][value] = {"value": value, "label": (
                         "待标注" if value == _UNKNOWN else row["source_name"]
                         if group == "source" else names.get(value, value))}
-        draft = self.state.snapshot().get("drafts", {}).get(SELECTION_DRAFT, {})
+        draft = drafts.get(SELECTION_DRAFT, {})
         saved = draft.get("selections", []) if isinstance(draft, dict) else None
         if not isinstance(saved, list):
             warnings.append("旧选题记录不完整，请重新勾选并保存。")
@@ -555,14 +588,15 @@ class PersonalVisualQuestionService:
             warnings.append("部分旧选题的来源已变化或暂不可读，请重新打开后勾选。")
         return {"items": items, "warnings": list(dict.fromkeys(warnings)),
                 "unavailable_batches": unavailable_batches,
+                "pending_visual_batches": pending_visual_batch_count(drafts) if batch_id is None else 0,
                 "attribute_catalog": attribute_catalog(taxonomy),
                 "selection": deepcopy(valid),
                 "filter_options": {group: list(pairs.values())
                                    for group, pairs in options.items()}}
 
-    def _matched_row(self, batch_id, key, revision):
+    def _matched_row(self, batch_id, key, revision, *, taxonomy=None):
         snapshot, pages = self._batch(batch_id)
-        matches = [row for row in self._rows(batch_id, snapshot, pages) if row["key"] == key]
+        matches = [row for row in self._rows(batch_id, snapshot, pages, taxonomy=taxonomy) if row["key"] == key]
         if len(matches) != 1 or matches[0]["revision"] != revision:
             raise PersonalVisualQuestionError("图片题目或来源已经变化，请刷新列表后重新核对。")
         return matches[0], snapshot, pages
@@ -583,13 +617,14 @@ class PersonalVisualQuestionService:
     def attribute_options(self, batch_id, key, revision):
         """Read labels bound to the verified current image content; no writes."""
         try:
-            row = self._matched_row(batch_id, key, revision)[0]
+            taxonomy = load_attribute_catalog(self.facade.paths.workspace_root)
+            row = self._matched_row(batch_id, key, revision, taxonomy=taxonomy)[0]
             return {
                 "attributes": deepcopy(row["attributes"]),
-                "catalog": attribute_catalog(load_attribute_catalog(self.facade.paths.workspace_root)),
+                "catalog": attribute_catalog(taxonomy),
                 "history": self.attribute_store.history(key),
                 "stored_revision": row["stored_attribute_revision"],
-                "warning": row["attribute_warning"],
+                "warning": "\n".join(filter(None, [row["attribute_warning"], *taxonomy.get("warnings", ())])),
             }
         except PersonalVisualAttributeError as exc:
             raise PersonalVisualQuestionError(exc.message_zh) from exc
@@ -780,16 +815,18 @@ class PersonalVisualQuestionService:
     def discard_crop(self, preview_id):
         return self.crop_previews.discard(preview_id)
 
-    def _resolve(self, selections):
+    def _resolve(self, selections, *, taxonomy=None):
         if not isinstance(selections, list) or not 1 <= len(selections) <= 100:
             raise PersonalVisualQuestionError("请选择1至100道图片题。")
         normalized = [_selection(value) for value in selections]
         if len({row["key"] for row in normalized}) != len(normalized):
             raise PersonalVisualQuestionError("图片选题重复，请重新选择。")
+        if taxonomy is None:
+            taxonomy = load_attribute_catalog(self.facade.paths.workspace_root)
         available = {}
         for batch_id in dict.fromkeys(row["batch_id"] for row in normalized):
             snapshot, pages = self._batch(batch_id)
-            available.update({row["key"]: row for row in self._rows(batch_id, snapshot, pages)})
+            available.update({row["key"]: row for row in self._rows(batch_id, snapshot, pages, taxonomy=taxonomy)})
         selected = []
         for selection in normalized:
             row = available.get(selection["key"])

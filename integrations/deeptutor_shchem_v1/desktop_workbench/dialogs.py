@@ -408,6 +408,18 @@ class ImportDialog(QDialog):
         batch_id = self.resume_combo.currentData()
         return next((receipt for receipt in self._resumable_receipts if receipt.batch_id == batch_id), None)
 
+    def focus_pending_images(self) -> None:
+        """Recheck the current receipts and reveal the picker, without sending or resuming."""
+        pending = [r for r in self._resumable_receipts if r.visual_queue_count > 0
+                   and r.visual_status in ("awaiting_visual_provider", "awaiting_teacher_confirmation", "failed")]
+        if not pending:
+            if self._resumable_receipts:
+                set_status(self.status, "info", "当前没有待识别的图片批次，请返回题库刷新。")
+            return
+        self.resume_combo.setCurrentIndex(self.resume_combo.findData(pending[-1].batch_id))
+        self.resume_combo.setFocus()
+        QTimer.singleShot(0, self, lambda: self.scroll.ensureWidgetVisible(self.resume_combo))
+
     def _show_batch_summary(self, *_args):
         latest = self._selected_batch()
         if latest is None:

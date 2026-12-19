@@ -1,6 +1,7 @@
 """C08 visual review using synthetic catalogues and the real Qt source editor."""
 from copy import deepcopy
 from types import SimpleNamespace
+from weakref import ref
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
@@ -336,6 +337,11 @@ def test_deep_link_invalid_crop_receipt_never_selects_another_question(qt_app):
     assert editor._current_token is None and not editor.attributes_button.isEnabled()
     assert "无法完整核对" in editor.status.text()
     editor.reject()
+    # Dropping the last owner before Qt processes the retired image frames
+    # used to destroy this parent inside the last button's destructor.
+    owner = ref(editor)
+    del editor
+    assert owner() is None
 
 
 def test_visual_failure_partial_count_retry_and_expired_progress_callbacks(visual_progress):

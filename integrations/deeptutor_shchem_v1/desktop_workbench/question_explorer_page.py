@@ -80,7 +80,13 @@ class QuestionCard(CardFrame):
         self.root.addWidget(text_label(f"{number:02d}  /  {entry['unit']}", "ExplorerEyebrow"))
         self.root.addWidget(text_label(entry["title"], "CardTitle"))
         self.root.addWidget(text_label(entry["subtitle"], "MutedLabel"))
-        self.excerpt = text_label(entry["excerpt"] or "点击展开，查看完整题面和公共材料。", "ExplorerExcerpt")
+        # Short Word questions often use the entire stem as both heading
+        # and excerpt. Compare without rewriting any source or formula text.
+        excerpt = entry["excerpt"] or ""
+        if excerpt.strip() == str(entry["title"]).strip():
+            excerpt = ""
+        self.excerpt = text_label(excerpt, "ExplorerExcerpt")
+        self.excerpt.setVisible(bool(excerpt))
         self.root.addWidget(self.excerpt)
         self.reader_host = QWidget()
         self.reader_host.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -90,6 +96,7 @@ class QuestionCard(CardFrame):
         self.reader_host.hide()
         self.root.addWidget(self.reader_host)
         self.note = text_label("", "MutedLabel")
+        self.note.hide()
         self.root.addWidget(self.note)
         self.actions = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.open = QPushButton("展开题面与答案")
@@ -100,6 +107,10 @@ class QuestionCard(CardFrame):
         self.actions.addStretch(1)
         self.actions.addWidget(self.add)
         self.root.addLayout(self.actions)
+
+    def set_note(self, message):
+        self.note.setText(message)
+        self.note.setVisible(bool(message))
 
     def event(self, event):
         result = super().event(event)
@@ -153,6 +164,7 @@ class QuestionCard(CardFrame):
 class QuestionExplorerPage(QWidget):
     basket_changed = Signal(int)
     import_requested = Signal()
+    pending_images_requested = Signal()
     preparation_image_requested = Signal(dict)
     preparation_reference_requested = Signal(object)
     word_reference_requested = Signal(dict)
@@ -266,6 +278,7 @@ class QuestionExplorerPage(QWidget):
             getattr(paths, "uses_personal_library", False)
             and not (paths.shchem_root / "kb").is_dir()
         )
+        self._default_sources = ("word_native", "visual_native") if self._personal_only else UNIFIED_SOURCES
         if self._personal_only:
             self.scope.setCurrentIndex(self.scope.findData("word_native"))
         saved_search = {}
@@ -287,13 +300,15 @@ class QuestionExplorerPage(QWidget):
         source_layout.setSpacing(3)
         source_layout.addWidget(text_label("同时检索的来源", "MutedLabel"))
         self.source_checks = {}
+        saved_sources = saved_search.get("sources", self._default_sources)
+        if not isinstance(saved_sources, (list, tuple)):
+            saved_sources = self._default_sources
         for label, lane in (("正式主题主库", "master"), ("扩展主题库", "wave1"),
                             ("补充主题库", "supplemental"), ("Word 完整题段", "word_native"),
                             ("图片印刷题 · 入篮整主题", "visual_native")):
             box = QCheckBox(label)
             box.setAccessibleName("统一检索来源：" + label)
-            saved_sources = saved_search.get("sources", UNIFIED_SOURCES)
-            box.setChecked(lane in saved_sources if isinstance(saved_sources, (list, tuple)) else True)
+            box.setChecked(lane in saved_sources)
             box.toggled.connect(self.unified_sources_changed)
             self.source_checks[lane] = box
             source_layout.addWidget(box)
@@ -657,8 +672,7 @@ class QuestionExplorerPage(QWidget):
         if not self._started:
             self._started = True
             self.load_curriculum()
-        sources = ("word_native", "visual_native") if self._personal_only else UNIFIED_SOURCES
-        self.apply_unified_handoff({"sources": sources, "query": query})
+        self.apply_unified_handoff({"sources": self._default_sources, "query": query})
         self._practice_context = self.practice_context = None
         if hasattr(self, "exam_context"):
             self.exam_context.hide()
@@ -977,14 +991,26 @@ class QuestionExplorerPage(QWidget):
         body.setSpacing(10)
         filtered = bool(self.query.text().strip() or any(self.filters.values()) or self.curriculum)
         unified = self.scope.currentData() == "unified"
+        pending = result.get("pending_visual_batches", 0)
+        can_import = not result.get("incomplete") and (not unified or bool(self.selected_sources()))
+        personal_search = self.scope.currentData() in PERSONAL_LANES or (
+            unified and set(self.selected_sources()) <= PERSONAL_LANES
+        )
         if unified and not self.selected_sources():
             title, detail = "请选择资料来源", "在标签筛选中勾选要一起检索的题库。"
+        elif not unified and result.get("incomplete"):
+            title, detail = "部分图片批次无法读取", "请到导入历史中核对原件。当前可读的批次中没有匹配题目。"
         elif result.get("incomplete"):
             title, detail = "部分来源还不能检索", "已能读取的来源没有匹配项。请查看下方说明，或切换资料来源。"
         elif filtered:
             title, detail = "未找到匹配题目", "可缩短关键词或清空筛选条件。题目答案不参与匹配。"
+        elif pending:
+            title = "已保存的图片还需识别"
+            detail = "先核对批次和文件，再决定是否预览并发送给视觉模型。已保存的文件无需重复导入。"
+        elif self.scope.currentData() == "visual_native":
+            title, detail = "从导入资料开始", "可先在本机保存扫描件或图片。确认发送并完成识别后，在这里逐题核对原图。"
         elif self.scope.currentData() in PERSONAL_LANES or unified:
-            title, detail = "从导入资料开始", "导入讲义、试卷或图片。核对预览并保存后，即可在对应题库中查找。"
+            title, detail = "从导入资料开始", "先预览并保存讲义或试卷。Word 正文可在本机读取，图片题需另行确认识别。"
         else:
             title, detail = "当前来源暂无题目", "可以切换已导入的 Word 或图片题库，也可以重新读取目录。"
         heading = QHBoxLayout()
@@ -1009,9 +1035,15 @@ class QuestionExplorerPage(QWidget):
             clear.setObjectName("QuietButton")
             clear.clicked.connect(self.clear_filters)
             body.addWidget(clear, 0, Qt.AlignmentFlag.AlignLeft)
-        if not filtered and not result.get("incomplete") and (not unified or self.selected_sources()):
+        if pending and can_import:
+            resume = QPushButton(f"查看待处理批次（{pending}）")
+            resume.setAccessibleName("查看已保存的图片识别批次")
+            resume.setObjectName("PrimaryAction")
+            resume.clicked.connect(self.pending_images_requested.emit)
+            body.addWidget(resume, 0, Qt.AlignmentFlag.AlignLeft)
+        if can_import and (not filtered or personal_search):
             add = QPushButton("导入资料")
-            add.setObjectName("PrimaryAction")
+            add.setObjectName("QuietButton" if pending else "PrimaryAction")
             add.setAccessibleName("打开资料导入预览")
             add.clicked.connect(self.import_requested.emit)
             body.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
@@ -1046,8 +1078,10 @@ class QuestionExplorerPage(QWidget):
                 summary += " · 部分来源未完成核对"
             self.result_summary.setText(summary + f" · 第{self._page + 1}页")
         else:
-            self.result_summary.setText(
-                f"{self.scope.currentText()} · {result['total']} {result['count_unit']} · 第{self._page + 1}页")
+            count = f"{result['total']} {result['count_unit']}"
+            if result.get("incomplete"):
+                count = f"已读取 {count} · 总数待核对" if result["total"] else "总数待核对"
+            self.result_summary.setText(f"{self.scope.currentText()} · {count} · 第{self._page + 1}页")
         self._last_summary = self.result_summary.text()
         self.previous.setEnabled(self._page > 0)
         self.next.setEnabled(bool(result["has_more"]))
@@ -1280,9 +1314,9 @@ class QuestionExplorerPage(QWidget):
             self._reader = None
         if self._active_card:
             self._active_card.reader_host.hide()
-            self._active_card.excerpt.show()
+            self._active_card.excerpt.setVisible(bool(self._active_card.excerpt.text()))
             self._active_card.open.setText("展开题面与答案")
-            self._active_card.note.clear()
+            self._active_card.set_note("")
             self._active_card.ready = False
         self._active_card = None
 
@@ -1294,7 +1328,7 @@ class QuestionExplorerPage(QWidget):
         card.ready = False
         card.add.setEnabled(False)
         card.open.setText("重新读取题面")
-        card.note.setText(str(message))
+        card.set_note(str(message))
         self._queue_reading_restore()
 
     def expand(self, card):
@@ -1317,7 +1351,7 @@ class QuestionExplorerPage(QWidget):
         self.refresh_basket()
         epoch = self._reader_epoch
         entry = card.entry
-        card.note.setText("正在加载完整题面…")
+        card.set_note("正在加载完整题面…")
         card.open.setText("停止读取")
 
         def failed(message):
@@ -1417,7 +1451,7 @@ class QuestionExplorerPage(QWidget):
                     and self._reading_restore_context == self._reading_context()
                     and card.note.text() != message else None)
         card.ready = ready
-        card.note.setText(message)
+        card.set_note(message)
         self.refresh_basket()
         if position is not None:
             self._reading_restore = (self._epoch, position)
@@ -1445,9 +1479,9 @@ class QuestionExplorerPage(QWidget):
         if entry_is_selected(entry, basket):
             self.refresh_basket()
             return
-        # Disabling the focused button otherwise advances focus to the next
-        # card or the reader and scrolls the current selection out of sight.
-        if card.add.hasFocus():
+        # The window can remember this button before the application regains
+        # focus. Disabling it then advances to the reader and scrolls away.
+        if self.focusWidget() is card.add:
             card.open.setFocus(Qt.FocusReason.OtherFocusReason)
         card.add.setEnabled(False)
         self._adding.add(identity)

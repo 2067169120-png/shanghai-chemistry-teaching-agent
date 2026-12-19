@@ -148,6 +148,8 @@ class PersonalSearchIndex:
                 "excerpt": excerpt, "payload": row,
                 "unit": "Word原题" if self.lane == "word_native" else "图片印刷题 · 入篮保留整主题"})
         return {"entries": entries, "total": len(found),
+            "incomplete": bool(self.catalog.get("unavailable_batches")),
+            "pending_visual_batches": self.catalog.get("pending_visual_batches", 0),
             "has_more": start_row + len(entries) < len(found), "next_cursor": None,
             "facets": deepcopy(self._facets), "warnings": list(self.catalog.get("warnings", [])),
             "count_unit": "条原题",

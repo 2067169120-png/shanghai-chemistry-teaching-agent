@@ -19,6 +19,7 @@ from threading import RLock
 
 from jsonschema import Draft202012Validator
 
+from .json_codec import strict_json_loads
 from .question_search_workbench import VALUE_LABELS_ZH
 
 SCHEMA_VERSION = "shchem.personal-word-question-attributes.v1"
@@ -346,6 +347,10 @@ class WordQuestionAttributeError(ValueError):
         self.code = "word_question_attributes_invalid"
 
 
+class MissingAttributeCatalog(WordQuestionAttributeError):
+    """An optional catalogue is absent, distinct from an unreadable installation."""
+
+
 def _object(properties):
     return {
         "type": "object",
@@ -564,6 +569,28 @@ def _find(term, segments):
     return found[:20]
 
 
+def _catalog_rows(path, fields, required):
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        if path.is_symlink():
+            raise WordQuestionAttributeError("本地标签目录链接失效，请检查资料位置。") from None
+        return None
+    try:
+        rows = strict_json_loads(raw)
+        for field in fields:
+            rows = rows[field]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise WordQuestionAttributeError("本地知识分类或教材目录格式不正确，请核对原文件。") from exc
+    if not isinstance(rows, list) or any(
+        not isinstance(row, dict) or any(
+            not isinstance(row.get(key), str) or not row[key].strip() for key in required
+        ) for row in rows
+    ):
+        raise WordQuestionAttributeError("本地知识分类或教材目录条目不完整，请核对原文件。")
+    return rows
+
+
 def load_attribute_catalog(workspace_root, *, allow_builtin=False):
     """Use existing software K IDs on first install, without inventing textbooks.
 
@@ -571,24 +598,23 @@ def load_attribute_catalog(workspace_root, *, allow_builtin=False):
     malformed existing JSON still raises and must not be silently replaced.
     """
     root = Path(workspace_root)
-    tax_path=root / 'sh-chem-db/kb/knowledge_taxonomy.json'
-    dir_path=root / 'sh-chem-db/kb/classification/supplemental_wechat_textbook_tagging_v1_2026-08-27/textbook_directory_nodes.json'
-    warnings=[]
-    if not allow_builtin and (not tax_path.is_file() or not dir_path.is_file()):
-        raise WordQuestionAttributeError("教材目录尚未就绪；批量自动标注未提交，可先在单题标签中人工维护基础分类。")
-    if tax_path.exists():
-        points=json.loads(tax_path.read_text(encoding='utf-8'))['dimensions']['knowledge_points']
-    else:
-        points=[{'id':key,'name':VALUE_LABELS_ZH[key]} for key in (f'K{i:02d}' for i in range(1,20))]
-        warnings.append('未安装本地分类文件；使用软件已有K01—K19基础分类，非教材蒸馏结果。')
-    if dir_path.exists():
-        nodes=json.loads(dir_path.read_text(encoding='utf-8'))['nodes']
-    else:
-        nodes=[]
-        warnings.append('未关联教材章节目录；可维护知识点与来源标签，教材册章节保持未映射。')
-    if not isinstance(points,list) or not isinstance(nodes,list):
-        raise WordQuestionAttributeError('本地知识分类或教材目录格式不正确，请核对原文件。')
-    return {'knowledge_points':points,'nodes':nodes,'warnings':warnings}
+    kb = root / "sh-chem-db/kb"
+    directory = kb / "classification/supplemental_wechat_textbook_tagging_v1_2026-08-27"
+    # Validate either installed file even when its companion is missing.
+    points = _catalog_rows(kb / "knowledge_taxonomy.json", ("dimensions", "knowledge_points"), ("id", "name"))
+    nodes = _catalog_rows(directory / "textbook_directory_nodes.json", ("nodes",),
+                          ("node_key", "volume_id", "chapter_id"))
+    if not allow_builtin and (points is None or nodes is None):
+        raise MissingAttributeCatalog("教材目录尚未就绪；批量自动标注未提交，可先在单题标签中人工维护基础分类。")
+    # These warnings are part of the saved-paper dependency fingerprint.
+    warnings = []
+    if points is None:
+        points = [{"id": key, "name": VALUE_LABELS_ZH[key]} for key in (f"K{i:02d}" for i in range(1, 20))]
+        warnings.append("未安装本地分类文件；使用软件已有K01—K19基础分类，非教材蒸馏结果。")
+    if nodes is None:
+        nodes = []
+        warnings.append("未关联教材章节目录；可维护知识点与来源标签，教材册章节保持未映射。")
+    return {"knowledge_points": points, "nodes": nodes, "warnings": warnings}
 
 
 def _catalog_entries(value):

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from test_desktop_library_ui import _ManualBridge
 from test_desktop_studio_ui import settle, window as window
@@ -64,6 +64,94 @@ def test_home_search_runs_only_the_requested_personal_sources_and_keeps_preferen
     assert win.facade.state_store.snapshot()["question_explorer"] == saved
     assert not page.cards and not page._loading
     assert page._unified_version is not None
+    assert {row["status"] for row in page._unified_version.values()} == {"ok"}
+    assert "未知" not in page.result_summary.text()
+    settle(app, lambda: any(b.isVisible() and b.accessibleName() == "打开资料导入预览"
+                            for b in page.list_body.findChildren(QPushButton)))
+
+
+def test_clean_search_views_offer_import_and_keep_explicit_source_choices(window):
+    win, app = window
+    win.navigate("library")
+    page = win.library_page
+    assert page._personal_only and page.selected_sources() == ("word_native", "visual_native")
+    for lane in ("word_native", "visual_native", "unified"):
+        page.scope.setCurrentIndex(page.scope.findData(lane))
+        settle(app, lambda: not page._loading and any(
+            b.isVisible() and b.isEnabled() and b.accessibleName() == "打开资料导入预览"
+            for b in page.list_body.findChildren(QPushButton)
+        ))
+        labels = [label.text() for label in page.list_body.findChildren(QLabel) if label.isVisible()]
+        assert "从导入资料开始" in labels and "未知" not in page.result_summary.text()
+        assert not any("无法读取" in label or "来源未就绪" in label for label in labels)
+    page.source_checks["word_native"].setChecked(False)
+    settle(app, lambda: not page._loading and not page._search_timer.isActive())
+    reopened = QuestionExplorerPage(win.facade, _ManualBridge())
+    assert reopened.scope.currentData() == "unified" and reopened.selected_sources() == ("visual_native",)
+    reopened.close()
+
+
+def test_unreadable_image_batch_has_retry_not_first_install_instructions(window, monkeypatch):
+    win, app = window
+    page = win.library_page
+    original = win.facade.personal_visual_questions()
+    with monkeypatch.context() as patch:
+        patch.setattr(win.facade, "personal_visual_questions", lambda: {
+            **original, "warnings": ["请核对已归档图片"], "unavailable_batches": 1,
+        })
+        page.scope.setCurrentIndex(page.scope.findData("visual_native"))
+        win.navigate("library")
+        settle(app, lambda: not page._loading and any(
+            b.isVisible() and b.text() == "重新核对来源" for b in page.list_body.findChildren(QPushButton)
+        ))
+        assert "总数待核对" in page.result_summary.text() and "0 条" not in page.result_summary.text()
+        buttons = [b for b in page.list_body.findChildren(QPushButton) if b.isVisible()]
+        assert not any(b.accessibleName() == "打开资料导入预览" for b in buttons)
+        retry = next(b for b in buttons if b.text() == "重新核对来源")
+    retry.click()
+    settle(app, lambda: not page._loading)
+    assert "0 条" in page.result_summary.text() and "待核对" not in page.result_summary.text()
+
+
+def test_pending_image_link_focuses_real_import_list_without_resuming_or_sending(window, monkeypatch, tmp_path):
+    from PIL import Image
+    from docx import Document
+    from integrations.deeptutor_shchem_v1.desktop_workbench.dialogs import ImportDialog
+
+    win, app = window
+    image = tmp_path / "待核对图片.png"
+    Image.new("RGB", (340, 200), "white").save(image)
+    receipt = win.facade.save_visual_import_batch(question_files=(image,), source_type="试卷与答案")
+    # A more recent Word-only receipt must not displace the pending image.
+    word = tmp_path / "讲义.docx"
+    doc = Document()
+    doc.add_paragraph("【例1】合成演示正文。")
+    doc.save(word)
+    win.facade.save_visual_import_batch(handout_files=(word,), source_type="教师讲义")
+    page = win.library_page
+    page.scope.setCurrentIndex(page.scope.findData("visual_native"))
+    win.navigate("library")
+    buttons = lambda: [b for b in page.list_body.findChildren(QPushButton)
+                       if b.isVisible() and b.accessibleName() == "查看已保存的图片识别批次"]
+    settle(app, lambda: not page._loading and bool(buttons()))
+    initial = win.facade.state_store.snapshot()["drafts"]
+    observed = []
+
+    def inspect(dialog):
+        dialog.show()
+        settle(app)
+        observed.append((dialog.resume_combo.currentData(), dialog.resume_combo.count(),
+                         dialog.resume_button.isEnabled(), dialog._saved_visual_receipt,
+                         dialog._active_task_id, dialog.provider_card.isVisible()))
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(ImportDialog, "exec", inspect)
+    buttons()[0].click()
+    settle(app, lambda: not page._loading)
+    assert observed == [(receipt.batch_id, 2, True, None, None, False)]
+    assert win.facade.state_store.snapshot()["drafts"] == initial
+    assert not page.cards and not win.facade.basket()
 
 
 def test_unified_preference_survives_reopen_without_storing_terms(app, tmp_path):

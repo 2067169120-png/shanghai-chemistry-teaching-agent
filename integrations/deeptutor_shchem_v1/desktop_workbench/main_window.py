@@ -211,6 +211,7 @@ class TeacherWorkbenchWindow(QMainWindow):
         self.home_page.command_requested.connect(self.run_command)
         self.home_page.search_requested.connect(self.open_question_search)
         self.library_page.import_requested.connect(self.open_import)
+        self.library_page.pending_images_requested.connect(self.open_pending_images)
         choose = getattr(self.paper_page, "choose_questions_requested", None)
         if choose is not None:
             choose.connect(lambda: self.navigate("library"))
@@ -685,8 +686,13 @@ class TeacherWorkbenchWindow(QMainWindow):
         if self.preparation_page.import_paper_reference(snapshot):
             self.navigate("preparation")
 
-    def open_import(self) -> None:
+    def open_pending_images(self) -> None:
+        self.open_import(pending_images=True)
+
+    def open_import(self, *, pending_images=False) -> None:
         dialog = ImportDialog(self.facade, self.tasks, self)
+        if pending_images:
+            dialog.focus_pending_images()
         dialog.basket_changed.connect(self.paper_page.update_basket_count)
         result = dialog.exec()
         if not self._prepare_paper_navigation("library"):

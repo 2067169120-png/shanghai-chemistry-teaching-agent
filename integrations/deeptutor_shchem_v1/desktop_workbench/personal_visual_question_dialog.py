@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any, ClassVar
+from weakref import ref
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
@@ -882,41 +883,29 @@ class PersonalVisualQuestionDialog(QDialog):
         )))
         frame_layout.addWidget(edit_button, alignment=Qt.AlignmentFlag.AlignLeft)
         self._image_edit_crop_buttons[image_key] = edit_button
-        edit_button.clicked.connect(lambda: self._edit_crop(token, image))
-        self._load_image(
-            token,
-            image,
-            preview,
-            image_status,
-            original_button,
-            crop_button,
-            required=required,
-            original=False,
-        )
-        original_button.clicked.connect(
-            lambda: self._load_image(
-                token,
-                image,
-                preview,
-                image_status,
-                original_button,
-                crop_button,
-                required=False,
-                original=True,
-            )
-        )
-        crop_button.clicked.connect(
-            lambda: self._load_image(
-                token,
-                image,
-                preview,
-                image_status,
-                original_button,
-                crop_button,
-                required=False,
-                original=False,
-            )
-        )
+        # A retired frame is deleted on the next Qt event cycle. Its buttons
+        # must not own the last reference to the dialog, which would destroy
+        # the parent in the middle of the child's native destructor.
+        owner = ref(self)
+
+        def edit_crop():
+            dialog = owner()
+            if (dialog is not None and not dialog._closed
+                    and dialog._image_edit_crop_buttons.get(image_key) is edit_button):
+                dialog._edit_crop(token, image)
+
+        def show_image(*, original, required=False):
+            dialog = owner()
+            if dialog is not None and dialog._image_previews.get(image_key) is preview:
+                dialog._load_image(
+                    token, image, preview, image_status, original_button, crop_button,
+                    required=required, original=original,
+                )
+
+        edit_button.clicked.connect(edit_crop)
+        original_button.clicked.connect(lambda: show_image(original=True))
+        crop_button.clicked.connect(lambda: show_image(original=False))
+        show_image(original=False, required=required)
 
     def _load_image(
         self,

@@ -88,10 +88,15 @@ def create_preview(cold):
     return session, editor, session.create_paper_preview(preview_request(session, editor))
 
 
-def test_baseline_cold_failure_is_strict_catalog_before_commit(cold):
+def test_ambiguous_local_catalog_cannot_create_a_paper_even_when_directory_is_absent(cold):
     facade = cold["facade"]
+    cold["tax"].parent.mkdir(parents=True)
+    cold["tax"].write_text(
+        '{"dimensions":{"knowledge_points":[],"knowledge_points":[{"id":"K01","name":"重复字段"}]}}',
+        encoding="utf-8",
+    )
     frozen = facade.state_store.path.read_bytes()
-    with pytest.raises(WordQuestionAttributeError, match="教材目录尚未就绪"):
+    with pytest.raises(WordQuestionAttributeError, match="目录格式不正确"):
         facade.independent_paper_library().create()
     assert facade.state_store.path.read_bytes() == frozen
     assert not facade.independent_paper_library().list()

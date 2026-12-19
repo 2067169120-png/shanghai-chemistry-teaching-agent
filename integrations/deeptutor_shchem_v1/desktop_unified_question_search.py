@@ -37,6 +37,7 @@ from .desktop_search_query import (
     formal_variants, personal_curriculum, personal_selections, select_lanes,
 )
 from .desktop_search_streams import FormalStream, PersonalStream
+from .desktop_personal_visual_questions import pending_visual_batch_count
 from .reader_cancellation import ReadCancelled, read_cancel_scope
 
 
@@ -329,8 +330,9 @@ def _personal_state_projection(snapshot, lane):
         and d.get("kind") == "desktop_visual_import_v2" and (
             any(isinstance(s, Mapping) and str(s.get("filename", "")).casefold().endswith(".docx")
                 for s in d.get("sources", [])) if lane == "word_native" else d.get("visual_status") == "completed")]
-    return {"descriptors": descriptors, **({"ranges": drafts.get("native-word-question-ranges-v1")}
-                                           if lane == "word_native" else {})}
+    if lane == "word_native":
+        return {"descriptors": descriptors, "ranges": drafts.get("native-word-question-ranges-v1")}
+    return {"descriptors": descriptors, "pending_visual_batches": pending_visual_batch_count(drafts)}
 
 
 class UnifiedQuestionSearch:
@@ -500,6 +502,8 @@ class UnifiedQuestionSearch:
                        "snapshot": {"snapshot_kind": "source_bound_catalog_projection",
                                     "projection_sha256": _digest(projection),
                                     "catalog_revision": catalog.get("revision")}}
+                if lane == "visual_native":
+                    old["snapshot"]["pending_visual_batches"] = catalog.get("pending_visual_batches", 0)
                 self._personal[lane] = old
             except (SearchCancelled, ReadCancelled):
                 self._personal.pop(lane, None)
@@ -654,6 +658,7 @@ class UnifiedQuestionSearch:
         vector = {lane: {**basis[lane], "snapshot": status[lane].get("snapshot"),
                         "status": status[lane]["status"]} for lane in selected}
         return {"entries": entries, "total": None if incomplete else total_available,
+                "pending_visual_batches": status.get("visual_native", {}).get("snapshot", {}).get("pending_visual_batches", 0),
                 "total_available": total_available, "counts_by_unit": counts,
                 "known_counts_by_unit": known, "source_status": deepcopy(status),
                 "partial": any(s["status"] == "unavailable" for s in status.values()),

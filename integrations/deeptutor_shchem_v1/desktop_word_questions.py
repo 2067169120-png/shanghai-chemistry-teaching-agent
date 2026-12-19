@@ -36,6 +36,7 @@ from .desktop_word_catalog_index import (
     source_binding,
 )
 from .desktop_word_question_attributes import (
+    MissingAttributeCatalog,
     WordQuestionAttributeError,
     WordQuestionAttributeStore,
     automatic_tags_protected,
@@ -524,8 +525,15 @@ class WordQuestionService:
         result = {"revision": _digest([(row["key"], row["revision"]) for row in rows]),
             "sources": sources, "items": rows, "warnings": list(dict.fromkeys(warnings)),
             "projection": "source-bound-lightweight-word-listing-v1"}
+        return self._with_filter_catalog(result)
+
+    def _with_filter_catalog(self, result):
         try:
             result["attribute_catalog"] = self._read_attribute_catalog()
+        except MissingAttributeCatalog:
+            result["attribute_catalog"] = None
+            if result["items"]:
+                result["warnings"].append("未关联完整的教材分类目录，教材筛选不可用。仍可按关键词和已有标签查题。")
         except (OSError, ValueError, TypeError, KeyError):
             result["attribute_catalog"] = None
             result["warnings"].append("教材标签目录暂时无法读取，教材筛选不可用；原题列表与预览仍可使用。")
@@ -538,16 +546,7 @@ class WordQuestionService:
         return rows[0]
 
     def catalog(self, *, progress=None):
-        result = self._catalog(progress=progress)[0]
-        try:
-            result["attribute_catalog"] = self._read_attribute_catalog()
-        except (OSError, ValueError, TypeError, KeyError):
-            result["attribute_catalog"] = None
-            result["warnings"].append(
-                "教材标签目录暂时无法读取，教材筛选不可用；原题列表与预览仍可使用。"
-            )
-        check_read_cancelled()
-        return result
+        return self._with_filter_catalog(self._catalog(progress=progress)[0])
 
     def _read_attribute_catalog(self, *, allow_builtin=False):
         catalog = load_attribute_catalog(

@@ -53,7 +53,7 @@ def summarize_word_catalog(catalog: Mapping) -> dict:
     rows, seen = [], set()
     warnings = list(catalog.get("warnings", []))
     nodes = _directory(catalog.get("attribute_catalog"))
-    if not nodes:
+    if catalog.get("items") and not nodes:
         warnings.append("教材目录暂不可核对，教材节不计为有效；可打开原题核对标签。")
     counts = dict(candidates=0, primary=0, curriculum=0, grade=0, exam=0,
                   complete_candidates=0, stale_labels=0, material_gaps=0,

@@ -40,22 +40,24 @@ def _dependencies(facade, rows, words):
         if not callable(reader):
             reader = getattr(service, "_read_attribute_catalog", None)
         catalog = reader() if callable(reader) else None
+    visual_service = None
     for row in rows:
         if row["kind"] == "word_question":
             raw = words[row["key"]]
             row["dependency_sha256"] = digest({"catalog": catalog, **{key: raw.get(key) for key in
                 ("attributes", "attribute_stale", "attribute_protected", "attribute_warning")}})
         elif row["kind"] == "personal_visual_theme":
-            from .desktop_personal_visual_questions import PersonalVisualQuestionService
-            service = PersonalVisualQuestionService(facade)
-            dependencies = []
-            for selection in row["source_ref"]["selections"]:
-                current = service._matched_row(selection["batch_id"], selection["key"], selection["revision"])[0]
-                dependencies.append({key: current.get(key) for key in
-                    ("key", "attributes", "attribute_revision", "attribute_stale", "attribute_warning")})
-            from .desktop_word_question_attributes import load_attribute_catalog
-            row["dependency_sha256"] = digest({"rows": dependencies,
-                "catalog": load_attribute_catalog(facade.paths.workspace_root)})
+            if visual_service is None:
+                from .desktop_personal_visual_questions import PersonalVisualQuestionService, load_attribute_catalog
+                visual_service = PersonalVisualQuestionService(facade)
+                visual_catalog = load_attribute_catalog(facade.paths.workspace_root)
+            # Resolve each batch once for this theme. Keep the original row
+            # order and catalogue provenance in the saved dependency digest.
+            current, _ = visual_service._resolve(row["source_ref"]["selections"], taxonomy=visual_catalog)
+            dependencies = [{key: item.get(key) for key in
+                ("key", "attributes", "attribute_revision", "attribute_stale", "attribute_warning")}
+                for item in current]
+            row["dependency_sha256"] = digest({"rows": dependencies, "catalog": visual_catalog})
     return rows
 
 

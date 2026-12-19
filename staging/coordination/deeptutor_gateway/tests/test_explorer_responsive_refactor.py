@@ -37,6 +37,7 @@ from integrations.deeptutor_shchem_v1.desktop_workbench.independent_paper_worksp
 )
 from integrations.deeptutor_shchem_v1.desktop_workbench.main_window import ImportDialog
 from integrations.deeptutor_shchem_v1.desktop_workbench.question_explorer_page import (
+    QuestionCard,
     QuestionExplorerPage,
 )
 from integrations.deeptutor_shchem_v1.desktop_workbench.tasks import DesktopTaskBridge
@@ -106,6 +107,24 @@ def desk(window):
     settle(app)
     assert (win.width(), win.height()) == (360, 560)
     return win, win.library_page, app
+
+
+def test_duplicate_heading_suppressed_after_closing_reader_but_distinct_values_survive():
+    entry = {"lane": "word_native", "unit": "Word", "subtitle": "合成材料",
+             "title": "【例1】求 c(A) = 0.20 mol/L", "excerpt": "【例1】求 c(A) = 0.20 mol/L\n"}
+    card = QuestionCard(entry, 1)
+    distinct = QuestionCard({**entry, "excerpt": "【例1】求 c(A) = 0.02 mol/L"}, 2)
+    try:
+        assert card.excerpt.isHidden() and card.note.isHidden() and entry["excerpt"].endswith("\n")
+        card.set_note("读取中")
+        assert not card.note.isHidden()
+        host = SimpleNamespace(_reader_epoch=2, _detail_task=None, _reader=None, _active_card=card)
+        QuestionExplorerPage.close_reader(host)
+        assert card.note.isHidden() and card.excerpt.isHidden()
+        assert not distinct.excerpt.isHidden() and "0.02" in distinct.excerpt.text()
+    finally:
+        card.deleteLater()
+        distinct.deleteLater()
 
 
 def test_native_search_filter_paging_and_import_return(desk, monkeypatch):
@@ -378,9 +397,12 @@ def test_late_cancelled_add_cannot_unlock_a_retry_or_publish_stale_count(paged_l
     counts = []
     page.basket_changed.connect(counts.append)
     _show(page.scroll, card.add, app)
+    before = page.scroll.verticalScrollBar().value()
     _click(card.add)
     old, = page._basket_tasks
     tasks.cancel(old)
+    assert page.scroll.verticalScrollBar().value() == before
+    _visible(card.add, page.scroll.viewport())
     _click(card.add)
     retry, = page._basket_tasks
     tasks.deliver(old, 99)
