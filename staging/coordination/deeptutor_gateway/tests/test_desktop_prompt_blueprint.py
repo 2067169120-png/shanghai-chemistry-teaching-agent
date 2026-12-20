@@ -1,4 +1,5 @@
 import json
+import os
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +11,11 @@ from integrations.deeptutor_shchem_v1.desktop_prompt_blueprint import (
     build_request,
     compile_preview,
 )
+
+# Optional integration data may be installed outside the source checkout.
+# An explicitly selected but incomplete installation must fail its checks.
+REFERENCE_ROOT = Path(os.environ.get("SHCHEM_TEST_REFERENCE_ROOT") or Path(__file__).resolve().parents[4])
+HAS_REFERENCE_DATA = bool(os.environ.get("SHCHEM_TEST_REFERENCE_ROOT")) or (REFERENCE_ROOT / "sh-chem-db").exists()
 
 SECTIONS = {"TB-M1-C1:1.2": "必修第一册 氧化还原反应"}
 PAYLOAD = {
@@ -77,11 +83,11 @@ def test_desktop_compiler_request_has_a_stable_offline_envelope():
 def test_native_request_matches_real_compiler_contract():
     from jsonschema import Draft202012Validator
 
-    contract = Path(__file__).resolve().parents[4] / (
+    contract = REFERENCE_ROOT / (
         "sh-chem-db/05_命题热点素材/hotspot_theme_pipeline_v1_2026-08-28/"
         "prompt_distillation_workbench_v1/contracts/prompt_build_request.schema.json"
     )
-    if not (Path(__file__).resolve().parents[4] / "sh-chem-db").exists():
+    if not HAS_REFERENCE_DATA:
         pytest.skip("Requires the separately installed local prompt compiler schema")
     schema = json.loads(contract.read_text(encoding="utf-8"))
     Draft202012Validator(schema).validate(build_request(PAYLOAD, SECTIONS))

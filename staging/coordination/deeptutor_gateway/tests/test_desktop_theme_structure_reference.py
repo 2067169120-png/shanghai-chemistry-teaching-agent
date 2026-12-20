@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from pathlib import Path
 
 import pytest
 
@@ -28,22 +27,61 @@ from staging.coordination.deeptutor_gateway.tests.test_desktop_preparation_provi
     _Transport,
 )
 from staging.coordination.deeptutor_gateway.tests.test_desktop_prompt_blueprint import (
+    HAS_REFERENCE_DATA,
     PAYLOAD,
+    REFERENCE_ROOT as WORKSPACE,
     SECTIONS,
     compiler,
 )
 
-WORKSPACE = Path(__file__).resolve().parents[4]
 FIXTURE = WORKSPACE / (
     "sh-chem-db/05_命题热点素材/hotspot_theme_pipeline_v1_2026-08-28/"
     "prompt_distillation_workbench_v1/fixtures/read_theme_structure.fengxian_2025_theme2.json"
 )
 
 
+def synthetic_reference():
+    """Shape-only test data. It is never installed in the application."""
+    questions = []
+    for number in range(1, 11):
+        parent = f"fixture-secret-question-{number}"
+        parts = []
+        for part in range(2 if number <= 3 else 1):
+            parts.append({
+                "atomic_part_id": f"{parent}-{part}", "parent_printed_question_id": parent,
+                "response_form": {"item_type": "comparison_or_open_response"},
+                "shared_material_id": f"fixture-secret-material-{number % 3}",
+                "prior_atomic_part_ids": ["fixture-secret-question-1-0"] if number == 10 else [],
+            })
+        questions.append({"printed_question_id": parent, "atomic_parts": parts})
+    return {
+        "candidate_only": True, "purpose": "original_question_prompt_structure_reference",
+        "authority_gates": {"official_claim_allowed": False, "publication_allowed": False},
+        "boundaries": {"include_original_content": False},
+        "source": {"source_refs": ["fixture-secret"]},
+        "hierarchy": {"paper": {"id": "fixture-secret"}, "theme": {
+            "theme_id": "fixture-secret-theme", "printed_questions": questions,
+        }},
+        "shared_materials": [{"shared_material_id": f"fixture-secret-material-{i}"} for i in range(3)],
+    }
+
+
 def fixture_loader(_workspace):
-    return json.loads(FIXTURE.read_text(encoding="utf-8"))
+    if HAS_REFERENCE_DATA:
+        return json.loads(FIXTURE.read_text(encoding="utf-8"))
+    return synthetic_reference()
 
 
+def test_synthetic_aliases_hide_identifiers_without_a_local_data_installation(tmp_path):
+    result = compile_structure_reference(tmp_path, loader=lambda _: synthetic_reference())
+    assert result["counts"] == {
+        "printed_questions": 10, "atomic_parts": 13, "shared_materials": 3, "prior_dependencies": 1,
+    }
+    assert "fixture-secret" not in json.dumps(result["evidence"])
+    assert "fixture-secret" in json.dumps(result["local_provenance"])
+
+
+@pytest.mark.skipif(not HAS_REFERENCE_DATA, reason="Requires the separately installed verified structure reader")
 def test_real_verified_reader_becomes_a_compact_structure_reference():
     digest = load_reference(WORKSPACE)
     before = deepcopy(digest)
@@ -121,7 +159,8 @@ def test_broken_reference_cannot_become_prompt_evidence(mutation):
     digest = fixture_loader(WORKSPACE)
     atomic = digest["hierarchy"]["theme"]["printed_questions"][0]["atomic_parts"][0]
     if mutation == "future":
-        atomic["prior_atomic_part_ids"] = ["FX2025-EM-S2-Q10-P1"]
+        last = digest["hierarchy"]["theme"]["printed_questions"][-1]["atomic_parts"][-1]
+        atomic["prior_atomic_part_ids"] = [last["atomic_part_id"]]
     elif mutation == "material":
         atomic["shared_material_id"] = "missing-material"
     elif mutation == "parent":

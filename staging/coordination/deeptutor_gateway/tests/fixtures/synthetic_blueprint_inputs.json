@@ -1,0 +1,1288 @@
+{
+  "fixture_schema_version": "synthetic.paper-blueprint-fixture.v1",
+  "synthetic_fixture": true,
+  "notice_zh": "本文件全部为合成测试数据，不对应真实试卷、教材、学校、学生、官方答案或评分标准。",
+  "data_snapshot_id": "1111111111111111111111111111111111111111111111111111111111111111",
+  "theme_catalog": {
+    "schema_version": "1.0.0-theme-workbench-candidate",
+    "data_snapshot_id": "1111111111111111111111111111111111111111111111111111111111111111",
+    "scope": "master",
+    "counts": {
+      "papers": 4,
+      "theme_groups": 7,
+      "atomic_parts": 14
+    },
+    "papers": [
+      {
+        "paper": {
+          "id": "SYN-PAPER-2025-A",
+          "title": "合成试卷甲（仅测试）",
+          "order": 1,
+          "order_status": "known_explicit",
+          "status": "synthetic_complete_parent_chain",
+          "observed_theme_count": 3,
+          "missing_theme_note_zh": null,
+          "source_metadata": {
+            "question_bank_layer": "master",
+            "source_tier": "synthetic_fixture_only",
+            "year": "2025",
+            "region": "合成区域甲",
+            "paper_type": "synthetic_test_fixture",
+            "attribution_status": "synthetic_not_official"
+          }
+        },
+        "theme_groups": [
+          {
+            "paper": {
+              "id": "SYN-PAPER-2025-A",
+              "title": "合成试卷甲（仅测试）",
+              "order": 1,
+              "order_status": "known_explicit",
+              "status": "synthetic_complete_parent_chain",
+              "observed_theme_count": 3,
+              "missing_theme_note_zh": null,
+              "source_metadata": {
+                "question_bank_layer": "master",
+                "source_tier": "synthetic_fixture_only",
+                "year": "2025",
+                "region": "合成区域甲",
+                "paper_type": "synthetic_test_fixture",
+                "attribution_status": "synthetic_not_official"
+              }
+            },
+            "theme": {
+              "id": "SYN-T-FOUNDATION",
+              "title": "合成主题：微粒与反应基础",
+              "sequence": 1,
+              "sequence_status": "known_explicit",
+              "page_span": {
+                "start_page": 1,
+                "end_page": 1,
+                "page_numbers": [1],
+                "status": "synthetic_explicit"
+              },
+              "parent_chain_status": "complete"
+            },
+            "counts": {
+              "printed": 2,
+              "atomic": 2,
+              "display_atomic_units": 2,
+              "visual_scanned": 2,
+              "unscanned": 0,
+              "label_complete": 2,
+              "label_pending": 0,
+              "answer_aligned": 2,
+              "answer_unaligned": 0,
+              "answer_absent": 0,
+              "quality_notes": 0
+            },
+            "shared_context": {
+              "context_summary_zh": "合成共同情境：先修概念链，仅用于测试。",
+              "context_status": "synthetic_fixture",
+              "material_count": 1,
+              "materials": [
+                {
+                  "material_id": "SYN-MAT-FOUNDATION",
+                  "type": "shared_text",
+                  "page": 1,
+                  "candidate_description_zh": "【合成共享材料：先修概念链，仅用于测试】",
+                  "preview_allowed": true,
+                  "used_by_atomic_count": 2
+                }
+              ]
+            },
+            "dependencies": {
+              "independent": 0,
+              "shared_material_only": 1,
+              "one_prior_part": 1,
+              "multiple_prior_parts": 0,
+              "per_alias_unit": 0,
+              "explicit_prior_edge_count": 1,
+              "blocked": 0
+            },
+            "atomic_chain": [
+              {
+                "atomic_part_id": "SYN-A-F1",
+                "printed_question_id": "SYN-P-F1",
+                "printed_question_number": "7",
+                "printed_sequence": 1,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "short_fill",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-FOUND",
+                  "supporting_K": [],
+                  "A": ["A-SYN-READ"],
+                  "C": ["C-SYN-EVIDENCE"],
+                  "R": ["R-SYN-FILL"],
+                  "RP": ["RP-SYN-TEXT"],
+                  "cognitive_prelabel": "D1"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "shared_material_only",
+                  "prior_atomic_part_ids": [],
+                  "explicit_prior_edge_count": 0,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：读取先修信息。",
+                "response_requirement_zh": "根据合成材料填空。",
+                "theme_chain_role": {
+                  "value": "先修信息提取",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-F1",
+                "alias_units": []
+              },
+              {
+                "atomic_part_id": "SYN-A-F2",
+                "printed_question_id": "SYN-P-F2",
+                "printed_question_number": "7",
+                "printed_sequence": 2,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "reasoned_explanation",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-FOUND",
+                  "supporting_K": [],
+                  "A": ["A-SYN-EXPLAIN"],
+                  "C": ["C-SYN-EVIDENCE"],
+                  "R": ["R-SYN-SHORT"],
+                  "RP": ["RP-SYN-TEXT"],
+                  "cognitive_prelabel": "D1"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "one_prior_part",
+                  "prior_atomic_part_ids": ["SYN-A-F1"],
+                  "explicit_prior_edge_count": 1,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：解释先修结论。",
+                "response_requirement_zh": "引用前问结论作答。",
+                "theme_chain_role": {
+                  "value": "先修结论应用",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-F2",
+                "alias_units": []
+              }
+            ]
+          },
+          {
+            "paper": {
+              "id": "SYN-PAPER-2025-A",
+              "title": "合成试卷甲（仅测试）",
+              "order": 1,
+              "order_status": "known_explicit",
+              "status": "synthetic_complete_parent_chain",
+              "observed_theme_count": 3,
+              "missing_theme_note_zh": null,
+              "source_metadata": {
+                "question_bank_layer": "master",
+                "source_tier": "synthetic_fixture_only",
+                "year": "2025",
+                "region": "合成区域甲",
+                "paper_type": "synthetic_test_fixture",
+                "attribution_status": "synthetic_not_official"
+              }
+            },
+            "theme": {
+              "id": "SYN-T-REDOX-A",
+              "title": "合成主题：氧化还原路线甲",
+              "sequence": 2,
+              "sequence_status": "known_explicit",
+              "page_span": {
+                "start_page": 2,
+                "end_page": 2,
+                "page_numbers": [2],
+                "status": "synthetic_explicit"
+              },
+              "parent_chain_status": "complete"
+            },
+            "counts": {
+              "printed": 3,
+              "atomic": 3,
+              "display_atomic_units": 3,
+              "visual_scanned": 3,
+              "unscanned": 0,
+              "label_complete": 3,
+              "label_pending": 0,
+              "answer_aligned": 3,
+              "answer_unaligned": 0,
+              "answer_absent": 0,
+              "quality_notes": 0
+            },
+            "shared_context": {
+              "context_summary_zh": "合成共同情境：氧化还原路线甲，仅用于测试。",
+              "context_status": "synthetic_fixture",
+              "material_count": 1,
+              "materials": [
+                {
+                  "material_id": "SYN-MAT-REDOX-A",
+                  "type": "shared_flowchart",
+                  "page": 2,
+                  "candidate_description_zh": "【合成共享材料：氧化还原路线甲，仅用于测试】",
+                  "preview_allowed": true,
+                  "used_by_atomic_count": 3
+                }
+              ]
+            },
+            "dependencies": {
+              "independent": 0,
+              "shared_material_only": 1,
+              "one_prior_part": 1,
+              "multiple_prior_parts": 1,
+              "per_alias_unit": 0,
+              "explicit_prior_edge_count": 3,
+              "blocked": 0
+            },
+            "atomic_chain": [
+              {
+                "atomic_part_id": "SYN-A-RA1",
+                "printed_question_id": "SYN-P-RA1",
+                "printed_question_number": "7",
+                "printed_sequence": 1,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "embedded_single_choice",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-REDOX",
+                  "supporting_K": [],
+                  "A": ["A-SYN-READ"],
+                  "C": ["C-SYN-EVIDENCE"],
+                  "R": ["R-SYN-CHOICE"],
+                  "RP": ["RP-SYN-FLOW"],
+                  "cognitive_prelabel": "D2"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "shared_material_only",
+                  "prior_atomic_part_ids": [],
+                  "explicit_prior_edge_count": 0,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：选择路线起点。",
+                "response_requirement_zh": "在主题内完成选择。",
+                "theme_chain_role": {
+                  "value": "路线识别",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-RA1",
+                "alias_units": []
+              },
+              {
+                "atomic_part_id": "SYN-A-RA2",
+                "printed_question_id": "SYN-P-RA2",
+                "printed_question_number": "7",
+                "printed_sequence": 2,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "chemical_equation_or_notation",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-REDOX",
+                  "supporting_K": [],
+                  "A": ["A-SYN-APPLY"],
+                  "C": ["C-SYN-MODEL"],
+                  "R": ["R-SYN-EQUATION"],
+                  "RP": ["RP-SYN-FORMULA"],
+                  "cognitive_prelabel": "D2"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "one_prior_part",
+                  "prior_atomic_part_ids": ["SYN-A-RA1"],
+                  "explicit_prior_edge_count": 1,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：写出路线中间表达式。",
+                "response_requirement_zh": "承接前问作答。",
+                "theme_chain_role": {
+                  "value": "路线表达",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-RA2",
+                "alias_units": []
+              },
+              {
+                "atomic_part_id": "SYN-A-RA3",
+                "printed_question_id": "SYN-P-RA3",
+                "printed_question_number": "7",
+                "printed_sequence": 3,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "reasoned_explanation",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-REDOX",
+                  "supporting_K": [],
+                  "A": ["A-SYN-EXPLAIN"],
+                  "C": ["C-SYN-MODEL"],
+                  "R": ["R-SYN-SHORT"],
+                  "RP": ["RP-SYN-FLOW"],
+                  "cognitive_prelabel": "D2"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "multiple_prior_parts",
+                  "prior_atomic_part_ids": ["SYN-A-RA1", "SYN-A-RA2"],
+                  "explicit_prior_edge_count": 2,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：综合解释路线。",
+                "response_requirement_zh": "使用前两问结论解释。",
+                "theme_chain_role": {
+                  "value": "路线综合解释",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-RA3",
+                "alias_units": []
+              }
+            ]
+          },
+          {
+            "paper": {
+              "id": "SYN-PAPER-2025-A",
+              "title": "合成试卷甲（仅测试）",
+              "order": 1,
+              "order_status": "known_explicit",
+              "status": "synthetic_complete_parent_chain",
+              "observed_theme_count": 3,
+              "missing_theme_note_zh": null,
+              "source_metadata": {
+                "question_bank_layer": "master",
+                "source_tier": "synthetic_fixture_only",
+                "year": "2025",
+                "region": "合成区域甲",
+                "paper_type": "synthetic_test_fixture",
+                "attribution_status": "synthetic_not_official"
+              }
+            },
+            "theme": {
+              "id": "SYN-T-EQUIL-A",
+              "title": "合成主题：平衡探究甲",
+              "sequence": 3,
+              "sequence_status": "known_explicit",
+              "page_span": {
+                "start_page": 3,
+                "end_page": 3,
+                "page_numbers": [3],
+                "status": "synthetic_explicit"
+              },
+              "parent_chain_status": "complete"
+            },
+            "counts": {
+              "printed": 2,
+              "atomic": 2,
+              "display_atomic_units": 2,
+              "visual_scanned": 2,
+              "unscanned": 0,
+              "label_complete": 2,
+              "label_pending": 0,
+              "answer_aligned": 2,
+              "answer_unaligned": 0,
+              "answer_absent": 0,
+              "quality_notes": 0
+            },
+            "shared_context": {
+              "context_summary_zh": "合成共同情境：平衡探究甲，仅用于测试。",
+              "context_status": "synthetic_fixture",
+              "material_count": 1,
+              "materials": [
+                {
+                  "material_id": "SYN-MAT-EQUIL-A",
+                  "type": "shared_table",
+                  "page": 3,
+                  "candidate_description_zh": "【合成共享材料：平衡探究甲，仅用于测试】",
+                  "preview_allowed": true,
+                  "used_by_atomic_count": 2
+                }
+              ]
+            },
+            "dependencies": {
+              "independent": 0,
+              "shared_material_only": 1,
+              "one_prior_part": 1,
+              "multiple_prior_parts": 0,
+              "per_alias_unit": 0,
+              "explicit_prior_edge_count": 1,
+              "blocked": 0
+            },
+            "atomic_chain": [
+              {
+                "atomic_part_id": "SYN-A-EA1",
+                "printed_question_id": "SYN-P-EA1",
+                "printed_question_number": "7",
+                "printed_sequence": 1,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "graph_read_draw_complete",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-EQUIL",
+                  "supporting_K": [],
+                  "A": ["A-SYN-READ"],
+                  "C": ["C-SYN-EVIDENCE"],
+                  "R": ["R-SYN-GRAPH"],
+                  "RP": ["RP-SYN-GRAPH"],
+                  "cognitive_prelabel": "D3"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "shared_material_only",
+                  "prior_atomic_part_ids": [],
+                  "explicit_prior_edge_count": 0,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：读取平衡图表。",
+                "response_requirement_zh": "根据合成表格作答。",
+                "theme_chain_role": {
+                  "value": "数据读取",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-EA1",
+                "alias_units": []
+              },
+              {
+                "atomic_part_id": "SYN-A-EA2",
+                "printed_question_id": "SYN-P-EA2",
+                "printed_question_number": "7",
+                "printed_sequence": 2,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "quantitative_calculation",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-EQUIL",
+                  "supporting_K": [],
+                  "A": ["A-SYN-APPLY"],
+                  "C": ["C-SYN-MODEL"],
+                  "R": ["R-SYN-CALC"],
+                  "RP": ["RP-SYN-TABLE"],
+                  "cognitive_prelabel": "D3"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "one_prior_part",
+                  "prior_atomic_part_ids": ["SYN-A-EA1"],
+                  "explicit_prior_edge_count": 1,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：利用图表结果计算。",
+                "response_requirement_zh": "承接前问数据计算。",
+                "theme_chain_role": {
+                  "value": "数据应用",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-EA2",
+                "alias_units": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "paper": {
+          "id": "SYN-PAPER-2026-B",
+          "title": "合成试卷乙（仅测试）",
+          "order": 2,
+          "order_status": "known_explicit",
+          "status": "synthetic_complete_parent_chain",
+          "observed_theme_count": 2,
+          "missing_theme_note_zh": null,
+          "source_metadata": {
+            "question_bank_layer": "master",
+            "source_tier": "synthetic_fixture_only",
+            "year": "2026",
+            "region": "合成区域乙",
+            "paper_type": "synthetic_test_fixture",
+            "attribution_status": "synthetic_not_official"
+          }
+        },
+        "theme_groups": [
+          {
+            "paper": {
+              "id": "SYN-PAPER-2026-B",
+              "title": "合成试卷乙（仅测试）",
+              "order": 2,
+              "order_status": "known_explicit",
+              "status": "synthetic_complete_parent_chain",
+              "observed_theme_count": 2,
+              "missing_theme_note_zh": null,
+              "source_metadata": {
+                "question_bank_layer": "master",
+                "source_tier": "synthetic_fixture_only",
+                "year": "2026",
+                "region": "合成区域乙",
+                "paper_type": "synthetic_test_fixture",
+                "attribution_status": "synthetic_not_official"
+              }
+            },
+            "theme": {
+              "id": "SYN-T-REDOX-B",
+              "title": "合成主题：氧化还原路线乙",
+              "sequence": 1,
+              "sequence_status": "known_explicit",
+              "page_span": {
+                "start_page": 1,
+                "end_page": 1,
+                "page_numbers": [1],
+                "status": "synthetic_explicit"
+              },
+              "parent_chain_status": "complete"
+            },
+            "counts": {
+              "printed": 3,
+              "atomic": 3,
+              "display_atomic_units": 3,
+              "visual_scanned": 3,
+              "unscanned": 0,
+              "label_complete": 3,
+              "label_pending": 0,
+              "answer_aligned": 3,
+              "answer_unaligned": 0,
+              "answer_absent": 0,
+              "quality_notes": 0
+            },
+            "shared_context": {
+              "context_summary_zh": "合成共同情境：氧化还原路线乙，仅用于测试。",
+              "context_status": "synthetic_fixture",
+              "material_count": 1,
+              "materials": [
+                {
+                  "material_id": "SYN-MAT-REDOX-B",
+                  "type": "shared_flowchart",
+                  "page": 1,
+                  "candidate_description_zh": "【合成共享材料：氧化还原路线乙，仅用于测试】",
+                  "preview_allowed": true,
+                  "used_by_atomic_count": 3
+                }
+              ]
+            },
+            "dependencies": {
+              "independent": 0,
+              "shared_material_only": 1,
+              "one_prior_part": 2,
+              "multiple_prior_parts": 0,
+              "per_alias_unit": 0,
+              "explicit_prior_edge_count": 2,
+              "blocked": 0
+            },
+            "atomic_chain": [
+              {
+                "atomic_part_id": "SYN-A-RB1",
+                "printed_question_id": "SYN-P-RB1",
+                "printed_question_number": "7",
+                "printed_sequence": 1,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "embedded_single_choice",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-REDOX",
+                  "supporting_K": [],
+                  "A": ["A-SYN-READ"],
+                  "C": ["C-SYN-EVIDENCE"],
+                  "R": ["R-SYN-CHOICE"],
+                  "RP": ["RP-SYN-FLOW"],
+                  "cognitive_prelabel": "D2"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "shared_material_only",
+                  "prior_atomic_part_ids": [],
+                  "explicit_prior_edge_count": 0,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：识别路线乙。",
+                "response_requirement_zh": "在主题内完成选择。",
+                "theme_chain_role": {
+                  "value": "路线识别",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-RB1",
+                "alias_units": []
+              },
+              {
+                "atomic_part_id": "SYN-A-RB2",
+                "printed_question_id": "SYN-P-RB2",
+                "printed_question_number": "7",
+                "printed_sequence": 2,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "chemical_equation_or_notation",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-REDOX",
+                  "supporting_K": [],
+                  "A": ["A-SYN-APPLY"],
+                  "C": ["C-SYN-MODEL"],
+                  "R": ["R-SYN-EQUATION"],
+                  "RP": ["RP-SYN-FORMULA"],
+                  "cognitive_prelabel": "D2"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "one_prior_part",
+                  "prior_atomic_part_ids": ["SYN-A-RB1"],
+                  "explicit_prior_edge_count": 1,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：表达路线乙。",
+                "response_requirement_zh": "承接前问作答。",
+                "theme_chain_role": {
+                  "value": "路线表达",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-RB2",
+                "alias_units": []
+              },
+              {
+                "atomic_part_id": "SYN-A-RB3",
+                "printed_question_id": "SYN-P-RB3",
+                "printed_question_number": "7",
+                "printed_sequence": 3,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "reasoned_explanation",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-REDOX",
+                  "supporting_K": [],
+                  "A": ["A-SYN-EXPLAIN"],
+                  "C": ["C-SYN-MODEL"],
+                  "R": ["R-SYN-SHORT"],
+                  "RP": ["RP-SYN-FLOW"],
+                  "cognitive_prelabel": "D2"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "one_prior_part",
+                  "prior_atomic_part_ids": ["SYN-A-RB2"],
+                  "explicit_prior_edge_count": 1,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：解释路线乙。",
+                "response_requirement_zh": "承接前问结论作答。",
+                "theme_chain_role": {
+                  "value": "路线解释",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-RB3",
+                "alias_units": []
+              }
+            ]
+          },
+          {
+            "paper": {
+              "id": "SYN-PAPER-2026-B",
+              "title": "合成试卷乙（仅测试）",
+              "order": 2,
+              "order_status": "known_explicit",
+              "status": "synthetic_complete_parent_chain",
+              "observed_theme_count": 2,
+              "missing_theme_note_zh": null,
+              "source_metadata": {
+                "question_bank_layer": "master",
+                "source_tier": "synthetic_fixture_only",
+                "year": "2026",
+                "region": "合成区域乙",
+                "paper_type": "synthetic_test_fixture",
+                "attribution_status": "synthetic_not_official"
+              }
+            },
+            "theme": {
+              "id": "SYN-T-EQUIL-B",
+              "title": "合成主题：平衡探究乙",
+              "sequence": 2,
+              "sequence_status": "known_explicit",
+              "page_span": {
+                "start_page": 2,
+                "end_page": 2,
+                "page_numbers": [2],
+                "status": "synthetic_explicit"
+              },
+              "parent_chain_status": "complete"
+            },
+            "counts": {
+              "printed": 2,
+              "atomic": 2,
+              "display_atomic_units": 2,
+              "visual_scanned": 2,
+              "unscanned": 0,
+              "label_complete": 2,
+              "label_pending": 0,
+              "answer_aligned": 2,
+              "answer_unaligned": 0,
+              "answer_absent": 0,
+              "quality_notes": 0
+            },
+            "shared_context": {
+              "context_summary_zh": "合成共同情境：平衡探究乙，仅用于测试。",
+              "context_status": "synthetic_fixture",
+              "material_count": 1,
+              "materials": [
+                {
+                  "material_id": "SYN-MAT-EQUIL-B",
+                  "type": "shared_table",
+                  "page": 2,
+                  "candidate_description_zh": "【合成共享材料：平衡探究乙，仅用于测试】",
+                  "preview_allowed": true,
+                  "used_by_atomic_count": 2
+                }
+              ]
+            },
+            "dependencies": {
+              "independent": 0,
+              "shared_material_only": 1,
+              "one_prior_part": 1,
+              "multiple_prior_parts": 0,
+              "per_alias_unit": 0,
+              "explicit_prior_edge_count": 1,
+              "blocked": 0
+            },
+            "atomic_chain": [
+              {
+                "atomic_part_id": "SYN-A-EB1",
+                "printed_question_id": "SYN-P-EB1",
+                "printed_question_number": "7",
+                "printed_sequence": 1,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "graph_read_draw_complete",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-EQUIL",
+                  "supporting_K": [],
+                  "A": ["A-SYN-READ"],
+                  "C": ["C-SYN-EVIDENCE"],
+                  "R": ["R-SYN-GRAPH"],
+                  "RP": ["RP-SYN-GRAPH"],
+                  "cognitive_prelabel": "D3"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "shared_material_only",
+                  "prior_atomic_part_ids": [],
+                  "explicit_prior_edge_count": 0,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：读取平衡数据乙。",
+                "response_requirement_zh": "读取合成数据。",
+                "theme_chain_role": {
+                  "value": "数据读取",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-EB1",
+                "alias_units": []
+              },
+              {
+                "atomic_part_id": "SYN-A-EB2",
+                "printed_question_id": "SYN-P-EB2",
+                "printed_question_number": "7",
+                "printed_sequence": 2,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "quantitative_calculation",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-EQUIL",
+                  "supporting_K": [],
+                  "A": ["A-SYN-APPLY"],
+                  "C": ["C-SYN-MODEL"],
+                  "R": ["R-SYN-CALC"],
+                  "RP": ["RP-SYN-TABLE"],
+                  "cognitive_prelabel": "D3"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "one_prior_part",
+                  "prior_atomic_part_ids": ["SYN-A-EB1"],
+                  "explicit_prior_edge_count": 1,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成小问：计算平衡数据乙。",
+                "response_requirement_zh": "承接前问数据计算。",
+                "theme_chain_role": {
+                  "value": "数据应用",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-EB2",
+                "alias_units": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "paper": {
+          "id": "SYN-PAPER-2022-OLD",
+          "title": "合成旧年份试卷（仅测试排除）",
+          "order": 3,
+          "order_status": "known_explicit",
+          "status": "synthetic_complete_parent_chain",
+          "observed_theme_count": 1,
+          "missing_theme_note_zh": null,
+          "source_metadata": {
+            "question_bank_layer": "master",
+            "source_tier": "synthetic_fixture_only",
+            "year": "2022",
+            "region": "合成区域旧",
+            "paper_type": "synthetic_test_fixture",
+            "attribution_status": "synthetic_not_official"
+          }
+        },
+        "theme_groups": [
+          {
+            "paper": {
+              "id": "SYN-PAPER-2022-OLD",
+              "title": "合成旧年份试卷（仅测试排除）",
+              "order": 3,
+              "order_status": "known_explicit",
+              "status": "synthetic_complete_parent_chain",
+              "observed_theme_count": 1,
+              "missing_theme_note_zh": null,
+              "source_metadata": {
+                "question_bank_layer": "master",
+                "source_tier": "synthetic_fixture_only",
+                "year": "2022",
+                "region": "合成区域旧",
+                "paper_type": "synthetic_test_fixture",
+                "attribution_status": "synthetic_not_official"
+              }
+            },
+            "theme": {
+              "id": "SYN-T-OLD",
+              "title": "合成主题：旧年份排除项",
+              "sequence": 1,
+              "sequence_status": "known_explicit",
+              "page_span": {
+                "start_page": 1,
+                "end_page": 1,
+                "page_numbers": [1],
+                "status": "synthetic_explicit"
+              },
+              "parent_chain_status": "complete"
+            },
+            "counts": {
+              "printed": 1,
+              "atomic": 1,
+              "display_atomic_units": 1,
+              "visual_scanned": 1,
+              "unscanned": 0,
+              "label_complete": 1,
+              "label_pending": 0,
+              "answer_aligned": 1,
+              "answer_unaligned": 0,
+              "answer_absent": 0,
+              "quality_notes": 0
+            },
+            "shared_context": {
+              "context_summary_zh": "合成旧年份情境，仅用于测试。",
+              "context_status": "synthetic_fixture",
+              "material_count": 0,
+              "materials": []
+            },
+            "dependencies": {
+              "independent": 1,
+              "shared_material_only": 0,
+              "one_prior_part": 0,
+              "multiple_prior_parts": 0,
+              "per_alias_unit": 0,
+              "explicit_prior_edge_count": 0,
+              "blocked": 0
+            },
+            "atomic_chain": [
+              {
+                "atomic_part_id": "SYN-A-OLD1",
+                "printed_question_id": "SYN-P-OLD1",
+                "printed_question_number": "7",
+                "printed_sequence": 1,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "short_fill",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-OLD",
+                  "supporting_K": [],
+                  "A": ["A-SYN-READ"],
+                  "C": ["C-SYN-EVIDENCE"],
+                  "R": ["R-SYN-FILL"],
+                  "RP": ["RP-SYN-TEXT"],
+                  "cognitive_prelabel": "D3"
+                },
+                "answer": {
+                  "availability": "present_part_aligned",
+                  "source_authority": "nonofficial_reference",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "independent",
+                  "prior_atomic_part_ids": [],
+                  "explicit_prior_edge_count": 0,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成旧年份小问。",
+                "response_requirement_zh": "仅用于测试年份排除。",
+                "theme_chain_role": {
+                  "value": "排除探针",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-OLD1",
+                "alias_units": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "paper": {
+          "id": "SYN-PAPER-2025-NOANSWER",
+          "title": "合成无答案资格试卷（仅测试排除）",
+          "order": 4,
+          "order_status": "known_explicit",
+          "status": "synthetic_complete_parent_chain",
+          "observed_theme_count": 1,
+          "missing_theme_note_zh": null,
+          "source_metadata": {
+            "question_bank_layer": "master",
+            "source_tier": "synthetic_fixture_only",
+            "year": "2025",
+            "region": "合成区域无答案",
+            "paper_type": "synthetic_test_fixture",
+            "attribution_status": "synthetic_not_official"
+          }
+        },
+        "theme_groups": [
+          {
+            "paper": {
+              "id": "SYN-PAPER-2025-NOANSWER",
+              "title": "合成无答案资格试卷（仅测试排除）",
+              "order": 4,
+              "order_status": "known_explicit",
+              "status": "synthetic_complete_parent_chain",
+              "observed_theme_count": 1,
+              "missing_theme_note_zh": null,
+              "source_metadata": {
+                "question_bank_layer": "master",
+                "source_tier": "synthetic_fixture_only",
+                "year": "2025",
+                "region": "合成区域无答案",
+                "paper_type": "synthetic_test_fixture",
+                "attribution_status": "synthetic_not_official"
+              }
+            },
+            "theme": {
+              "id": "SYN-T-NOANSWER",
+              "title": "合成主题：答案资格排除项",
+              "sequence": 1,
+              "sequence_status": "known_explicit",
+              "page_span": {
+                "start_page": 1,
+                "end_page": 1,
+                "page_numbers": [1],
+                "status": "synthetic_explicit"
+              },
+              "parent_chain_status": "complete"
+            },
+            "counts": {
+              "printed": 1,
+              "atomic": 1,
+              "display_atomic_units": 1,
+              "visual_scanned": 1,
+              "unscanned": 0,
+              "label_complete": 1,
+              "label_pending": 0,
+              "answer_aligned": 0,
+              "answer_unaligned": 0,
+              "answer_absent": 1,
+              "quality_notes": 0
+            },
+            "shared_context": {
+              "context_summary_zh": "合成无答案资格情境，仅用于测试。",
+              "context_status": "synthetic_fixture",
+              "material_count": 0,
+              "materials": []
+            },
+            "dependencies": {
+              "independent": 1,
+              "shared_material_only": 0,
+              "one_prior_part": 0,
+              "multiple_prior_parts": 0,
+              "per_alias_unit": 0,
+              "explicit_prior_edge_count": 0,
+              "blocked": 0
+            },
+            "atomic_chain": [
+              {
+                "atomic_part_id": "SYN-A-NOANSWER1",
+                "printed_question_id": "SYN-P-NOANSWER1",
+                "printed_question_number": "7",
+                "printed_sequence": 1,
+                "printed_sequence_status": "known_explicit",
+                "atomic_sequence_in_printed": 1,
+                "atomic_sequence_status": "known_explicit",
+                "item_type": "short_fill",
+                "label_summary": {
+                  "status": "complete",
+                  "source": "synthetic_fixture",
+                  "primary_K": "K-SYN-EQUIL",
+                  "supporting_K": [],
+                  "A": ["A-SYN-READ"],
+                  "C": ["C-SYN-EVIDENCE"],
+                  "R": ["R-SYN-FILL"],
+                  "RP": ["RP-SYN-TEXT"],
+                  "cognitive_prelabel": "D3"
+                },
+                "answer": {
+                  "availability": "absent",
+                  "source_authority": "none",
+                  "has_quality_note": false
+                },
+                "visual_coverage_kind": "synthetic_fixture",
+                "dependency": {
+                  "kind": "independent",
+                  "prior_atomic_part_ids": [],
+                  "explicit_prior_edge_count": 0,
+                  "status": "synthetic_explicit"
+                },
+                "visible_summary_zh": "合成无答案小问。",
+                "response_requirement_zh": "仅用于测试答案资格失败关闭。",
+                "theme_chain_role": {
+                  "value": "答案资格探针",
+                  "status": "synthetic_fixture"
+                },
+                "detail_endpoint": "/api/synthetic/questions/SYN-A-NOANSWER1",
+                "alias_units": []
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "unassigned_pending_review": {
+      "status": "none",
+      "count": 0,
+      "reason_zh": null,
+      "atomic_chain": []
+    },
+    "integrity": {
+      "synthetic_only": true,
+      "theme_first": true,
+      "no_real_exam_content": true,
+      "hash_verified_on_read": true,
+      "semantic_invariants_verified_on_read": true,
+      "complete_scope_coverage": true,
+      "no_duplicate_atomic_parts": true,
+      "explicit_order_only": true,
+      "dependency_edges_validated": true,
+      "fail_closed": true
+    }
+  },
+  "search_highlights": {
+    "SYN-T-FOUNDATION": ["SYN-A-F1"],
+    "SYN-T-REDOX-A": ["SYN-A-RA3"],
+    "SYN-T-EQUIL-A": ["SYN-A-EA2"],
+    "SYN-T-REDOX-B": ["SYN-A-RB3"],
+    "SYN-T-EQUIL-B": ["SYN-A-EB2"],
+    "SYN-T-OLD": ["SYN-A-OLD1"],
+    "SYN-T-NOANSWER": ["SYN-A-NOANSWER1"]
+  },
+  "curriculum_catalog": {
+    "schema_version": "synthetic.curriculum.v1",
+    "synthetic_fixture": true,
+    "volumes": [
+      {
+        "volume_id": "SYN-V1",
+        "volume_title": "合成教材第一册",
+        "sequence": 1,
+        "chapters": [
+          {
+            "chapter_id": "SYN-C1",
+            "chapter_title": "合成第一章：先修基础",
+            "sequence": 1,
+            "sections": [
+              {
+                "section_key": "SYN-C1:1.1",
+                "section_title": "合成第一节：微粒与反应",
+                "sequence": 1,
+                "prerequisite_section_keys": []
+              }
+            ]
+          },
+          {
+            "chapter_id": "SYN-C2",
+            "chapter_title": "合成第二章：氧化还原",
+            "sequence": 2,
+            "sections": [
+              {
+                "section_key": "SYN-C2:2.1",
+                "section_title": "合成第一节：氧化还原路线",
+                "sequence": 1,
+                "prerequisite_section_keys": ["SYN-C1:1.1"]
+              }
+            ]
+          },
+          {
+            "chapter_id": "SYN-C3",
+            "chapter_title": "合成第三章：化学平衡",
+            "sequence": 3,
+            "sections": [
+              {
+                "section_key": "SYN-C3:3.1",
+                "section_title": "合成第一节：平衡探究",
+                "sequence": 1,
+                "prerequisite_section_keys": ["SYN-C2:2.1"]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "curriculum_mapping": {
+    "schema_version": "synthetic.curriculum-mapping.v1",
+    "synthetic_fixture": true,
+    "entries": [
+      {"atomic_id": "SYN-A-F1", "atomic_part_id": "SYN-A-F1", "volume_id": "SYN-V1", "chapter_id": "SYN-C1", "section_key": "SYN-C1:1.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-F2", "atomic_part_id": "SYN-A-F2", "volume_id": "SYN-V1", "chapter_id": "SYN-C1", "section_key": "SYN-C1:1.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-RA1", "atomic_part_id": "SYN-A-RA1", "volume_id": "SYN-V1", "chapter_id": "SYN-C2", "section_key": "SYN-C2:2.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-RA2", "atomic_part_id": "SYN-A-RA2", "volume_id": "SYN-V1", "chapter_id": "SYN-C2", "section_key": "SYN-C2:2.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-RA3", "atomic_part_id": "SYN-A-RA3", "volume_id": "SYN-V1", "chapter_id": "SYN-C2", "section_key": "SYN-C2:2.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-RB1", "atomic_part_id": "SYN-A-RB1", "volume_id": "SYN-V1", "chapter_id": "SYN-C2", "section_key": "SYN-C2:2.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-RB2", "atomic_part_id": "SYN-A-RB2", "volume_id": "SYN-V1", "chapter_id": "SYN-C2", "section_key": "SYN-C2:2.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-RB3", "atomic_part_id": "SYN-A-RB3", "volume_id": "SYN-V1", "chapter_id": "SYN-C2", "section_key": "SYN-C2:2.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-EA1", "atomic_part_id": "SYN-A-EA1", "volume_id": "SYN-V1", "chapter_id": "SYN-C3", "section_key": "SYN-C3:3.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-EA2", "atomic_part_id": "SYN-A-EA2", "volume_id": "SYN-V1", "chapter_id": "SYN-C3", "section_key": "SYN-C3:3.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-EB1", "atomic_part_id": "SYN-A-EB1", "volume_id": "SYN-V1", "chapter_id": "SYN-C3", "section_key": "SYN-C3:3.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-EB2", "atomic_part_id": "SYN-A-EB2", "volume_id": "SYN-V1", "chapter_id": "SYN-C3", "section_key": "SYN-C3:3.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-OLD1", "atomic_part_id": "SYN-A-OLD1", "volume_id": "SYN-V1", "chapter_id": "SYN-C3", "section_key": "SYN-C3:3.1", "mapping_status": "complete"},
+      {"atomic_id": "SYN-A-NOANSWER1", "atomic_part_id": "SYN-A-NOANSWER1", "volume_id": "SYN-V1", "chapter_id": "SYN-C3", "section_key": "SYN-C3:3.1", "mapping_status": "complete"}
+    ]
+  },
+  "metadata_overlay": {
+    "schema_version": "synthetic.paper-blueprint-metadata.v1",
+    "data_snapshot_id": "1111111111111111111111111111111111111111111111111111111111111111",
+    "synthetic_fixture": true,
+    "themes": {
+      "SYN-T-FOUNDATION": {"score": 8, "time_minutes": 8, "difficulty": "D1", "keywords": ["合成", "先修", "基础"], "content_progression": 10, "prerequisite_theme_ids": []},
+      "SYN-T-REDOX-A": {"score": 12, "time_minutes": 12, "difficulty": "D2", "keywords": ["合成", "氧化还原", "路线"], "content_progression": 20, "prerequisite_theme_ids": ["SYN-T-FOUNDATION"]},
+      "SYN-T-REDOX-B": {"score": 12, "time_minutes": 12, "difficulty": "D2", "keywords": ["合成", "氧化还原", "路线"], "content_progression": 20, "prerequisite_theme_ids": ["SYN-T-FOUNDATION"]},
+      "SYN-T-EQUIL-A": {"score": 10, "time_minutes": 10, "difficulty": "D3", "keywords": ["合成", "平衡", "探究"], "content_progression": 30, "prerequisite_theme_ids": ["SYN-T-REDOX-A", "SYN-T-REDOX-B"]},
+      "SYN-T-EQUIL-B": {"score": 10, "time_minutes": 10, "difficulty": "D3", "keywords": ["合成", "平衡", "探究"], "content_progression": 30, "prerequisite_theme_ids": ["SYN-T-REDOX-A", "SYN-T-REDOX-B"]},
+      "SYN-T-OLD": {"score": 10, "time_minutes": 10, "difficulty": "D3", "keywords": ["合成", "旧年份"], "content_progression": 30, "prerequisite_theme_ids": []},
+      "SYN-T-NOANSWER": {"score": 10, "time_minutes": 10, "difficulty": "D3", "keywords": ["合成", "无答案"], "content_progression": 30, "prerequisite_theme_ids": []}
+    },
+    "atomics": {
+      "SYN-A-F1": {"score": 4, "time_minutes": 4, "difficulty": "D1", "K": ["K-SYN-FOUND"], "A": ["A-SYN-READ"], "C": ["C-SYN-EVIDENCE"], "R": ["R-SYN-FILL"], "RP": ["RP-SYN-TEXT"], "response_type": "short_fill", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C1", "chapter_title": "合成第一章：先修基础", "section_key": "SYN-C1:1.1", "section_title": "合成第一节：微粒与反应"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 1, "expandable_content_ref": "/api/synthetic/questions/SYN-A-F1", "dedup_cluster_id": "SYN-CLUSTER-F1"},
+      "SYN-A-F2": {"score": 4, "time_minutes": 4, "difficulty": "D1", "K": ["K-SYN-FOUND"], "A": ["A-SYN-EXPLAIN"], "C": ["C-SYN-EVIDENCE"], "R": ["R-SYN-SHORT"], "RP": ["RP-SYN-TEXT"], "response_type": "reasoned_explanation", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C1", "chapter_title": "合成第一章：先修基础", "section_key": "SYN-C1:1.1", "section_title": "合成第一节：微粒与反应"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 2, "expandable_content_ref": "/api/synthetic/questions/SYN-A-F2", "dedup_cluster_id": "SYN-CLUSTER-F2"},
+      "SYN-A-RA1": {"score": 4, "time_minutes": 4, "difficulty": "D2", "K": ["K-SYN-REDOX"], "A": ["A-SYN-READ"], "C": ["C-SYN-EVIDENCE"], "R": ["R-SYN-CHOICE"], "RP": ["RP-SYN-FLOW"], "response_type": "embedded_single_choice", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C2", "chapter_title": "合成第二章：氧化还原", "section_key": "SYN-C2:2.1", "section_title": "合成第一节：氧化还原路线"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 0, "expandable_content_ref": "/api/synthetic/questions/SYN-A-RA1", "dedup_cluster_id": "SYN-CLUSTER-REDOX-VARIANTS"},
+      "SYN-A-RA2": {"score": 4, "time_minutes": 4, "difficulty": "D2", "K": ["K-SYN-REDOX"], "A": ["A-SYN-APPLY"], "C": ["C-SYN-MODEL"], "R": ["R-SYN-EQUATION"], "RP": ["RP-SYN-FORMULA"], "response_type": "chemical_equation_or_notation", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C2", "chapter_title": "合成第二章：氧化还原", "section_key": "SYN-C2:2.1", "section_title": "合成第一节：氧化还原路线"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 2, "expandable_content_ref": "/api/synthetic/questions/SYN-A-RA2", "dedup_cluster_id": "SYN-CLUSTER-RA2"},
+      "SYN-A-RA3": {"score": 4, "time_minutes": 4, "difficulty": "D2", "K": ["K-SYN-REDOX"], "A": ["A-SYN-EXPLAIN"], "C": ["C-SYN-MODEL"], "R": ["R-SYN-SHORT"], "RP": ["RP-SYN-FLOW"], "response_type": "reasoned_explanation", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C2", "chapter_title": "合成第二章：氧化还原", "section_key": "SYN-C2:2.1", "section_title": "合成第一节：氧化还原路线"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 3, "expandable_content_ref": "/api/synthetic/questions/SYN-A-RA3", "dedup_cluster_id": "SYN-CLUSTER-RA3"},
+      "SYN-A-RB1": {"score": 4, "time_minutes": 4, "difficulty": "D2", "K": ["K-SYN-REDOX"], "A": ["A-SYN-READ"], "C": ["C-SYN-EVIDENCE"], "R": ["R-SYN-CHOICE"], "RP": ["RP-SYN-FLOW"], "response_type": "embedded_single_choice", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C2", "chapter_title": "合成第二章：氧化还原", "section_key": "SYN-C2:2.1", "section_title": "合成第一节：氧化还原路线"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 0, "expandable_content_ref": "/api/synthetic/questions/SYN-A-RB1", "dedup_cluster_id": "SYN-CLUSTER-REDOX-VARIANTS"},
+      "SYN-A-RB2": {"score": 4, "time_minutes": 4, "difficulty": "D2", "K": ["K-SYN-REDOX"], "A": ["A-SYN-APPLY"], "C": ["C-SYN-MODEL"], "R": ["R-SYN-EQUATION"], "RP": ["RP-SYN-FORMULA"], "response_type": "chemical_equation_or_notation", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C2", "chapter_title": "合成第二章：氧化还原", "section_key": "SYN-C2:2.1", "section_title": "合成第一节：氧化还原路线"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 2, "expandable_content_ref": "/api/synthetic/questions/SYN-A-RB2", "dedup_cluster_id": "SYN-CLUSTER-RB2"},
+      "SYN-A-RB3": {"score": 4, "time_minutes": 4, "difficulty": "D2", "K": ["K-SYN-REDOX"], "A": ["A-SYN-EXPLAIN"], "C": ["C-SYN-MODEL"], "R": ["R-SYN-SHORT"], "RP": ["RP-SYN-FLOW"], "response_type": "reasoned_explanation", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C2", "chapter_title": "合成第二章：氧化还原", "section_key": "SYN-C2:2.1", "section_title": "合成第一节：氧化还原路线"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 3, "expandable_content_ref": "/api/synthetic/questions/SYN-A-RB3", "dedup_cluster_id": "SYN-CLUSTER-RB3"},
+      "SYN-A-EA1": {"score": 5, "time_minutes": 5, "difficulty": "D3", "K": ["K-SYN-EQUIL"], "A": ["A-SYN-READ"], "C": ["C-SYN-EVIDENCE"], "R": ["R-SYN-GRAPH"], "RP": ["RP-SYN-GRAPH"], "response_type": "graph_read_draw_complete", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C3", "chapter_title": "合成第三章：化学平衡", "section_key": "SYN-C3:3.1", "section_title": "合成第一节：平衡探究"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 2, "expandable_content_ref": "/api/synthetic/questions/SYN-A-EA1", "dedup_cluster_id": "SYN-CLUSTER-EQUIL-VARIANTS"},
+      "SYN-A-EA2": {"score": 5, "time_minutes": 5, "difficulty": "D3", "K": ["K-SYN-EQUIL"], "A": ["A-SYN-APPLY"], "C": ["C-SYN-MODEL"], "R": ["R-SYN-CALC"], "RP": ["RP-SYN-TABLE"], "response_type": "quantitative_calculation", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C3", "chapter_title": "合成第三章：化学平衡", "section_key": "SYN-C3:3.1", "section_title": "合成第一节：平衡探究"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 4, "expandable_content_ref": "/api/synthetic/questions/SYN-A-EA2", "dedup_cluster_id": "SYN-CLUSTER-EA2"},
+      "SYN-A-EB1": {"score": 5, "time_minutes": 5, "difficulty": "D3", "K": ["K-SYN-EQUIL"], "A": ["A-SYN-READ"], "C": ["C-SYN-EVIDENCE"], "R": ["R-SYN-GRAPH"], "RP": ["RP-SYN-GRAPH"], "response_type": "graph_read_draw_complete", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C3", "chapter_title": "合成第三章：化学平衡", "section_key": "SYN-C3:3.1", "section_title": "合成第一节：平衡探究"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 2, "expandable_content_ref": "/api/synthetic/questions/SYN-A-EB1", "dedup_cluster_id": "SYN-CLUSTER-EQUIL-VARIANTS"},
+      "SYN-A-EB2": {"score": 5, "time_minutes": 5, "difficulty": "D3", "K": ["K-SYN-EQUIL"], "A": ["A-SYN-APPLY"], "C": ["C-SYN-MODEL"], "R": ["R-SYN-CALC"], "RP": ["RP-SYN-TABLE"], "response_type": "quantitative_calculation", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C3", "chapter_title": "合成第三章：化学平衡", "section_key": "SYN-C3:3.1", "section_title": "合成第一节：平衡探究"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 4, "expandable_content_ref": "/api/synthetic/questions/SYN-A-EB2", "dedup_cluster_id": "SYN-CLUSTER-EB2"},
+      "SYN-A-OLD1": {"score": 10, "time_minutes": 10, "difficulty": "D3", "K": ["K-SYN-OLD"], "A": ["A-SYN-READ"], "C": ["C-SYN-EVIDENCE"], "R": ["R-SYN-FILL"], "RP": ["RP-SYN-TEXT"], "response_type": "short_fill", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C3", "chapter_title": "合成第三章：化学平衡", "section_key": "SYN-C3:3.1", "section_title": "合成第一节：平衡探究"}, "answer_eligibility": "present_part_aligned/nonofficial_reference", "answer_space_lines": 1, "expandable_content_ref": "/api/synthetic/questions/SYN-A-OLD1", "dedup_cluster_id": "SYN-CLUSTER-OLD"},
+      "SYN-A-NOANSWER1": {"score": 10, "time_minutes": 10, "difficulty": "D3", "K": ["K-SYN-EQUIL"], "A": ["A-SYN-READ"], "C": ["C-SYN-EVIDENCE"], "R": ["R-SYN-FILL"], "RP": ["RP-SYN-TEXT"], "response_type": "short_fill", "textbook_section": {"volume_id": "SYN-V1", "volume_title": "合成教材第一册", "chapter_id": "SYN-C3", "chapter_title": "合成第三章：化学平衡", "section_key": "SYN-C3:3.1", "section_title": "合成第一节：平衡探究"}, "answer_eligibility": "absent/none", "answer_space_lines": 1, "expandable_content_ref": "/api/synthetic/questions/SYN-A-NOANSWER1", "dedup_cluster_id": "SYN-CLUSTER-NOANSWER"}
+    }
+  },
+  "dedup_clusters": {
+    "SYN-CLUSTER-REDOX-VARIANTS": ["SYN-A-RA1", "SYN-A-RB1"],
+    "SYN-CLUSTER-EQUIL-VARIANTS": ["SYN-A-EA1", "SYN-A-EB1"]
+  }
+}

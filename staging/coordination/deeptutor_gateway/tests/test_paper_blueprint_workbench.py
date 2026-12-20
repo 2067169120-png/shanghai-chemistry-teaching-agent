@@ -21,13 +21,7 @@ from integrations.deeptutor_shchem_v1.paper_format_presets import (
     default_shanghai_theme_preset,
 )
 
-FIXTURE_PATH = (
-    WORKSPACE
-    / "parallel_outputs"
-    / "paper_blueprint_workbench"
-    / "fixtures"
-    / "synthetic_blueprint_inputs.json"
-)
+FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "synthetic_blueprint_inputs.json"
 SNAPSHOT = "1" * 64
 THEME_FOUNDATION = "SYN-T-FOUNDATION"
 THEME_REDOX_A = "SYN-T-REDOX-A"

@@ -46,6 +46,8 @@ jobs:
           staging/coordination/deeptutor_gateway/tests/test_student_page_responsive.py
           staging/coordination/deeptutor_gateway/tests/test_student_review_compact_desk.py
           staging/coordination/deeptutor_gateway/tests/test_work_batch_compact_desk.py
+          staging/coordination/deeptutor_gateway/tests/test_work_batch_ui.py
+          staging/coordination/deeptutor_gateway/tests/test_desktop_theme_structure_reference.py
           staging/coordination/deeptutor_gateway/tests/test_library_progress_visual.py
           --junitxml=desktop-qa/teacher-workflows.xml
       - uses: actions/upload-artifact@v4
@@ -79,6 +81,10 @@ jobs:
           staging/coordination/deeptutor_gateway/tests/test_unified_question_search.py
           staging/coordination/deeptutor_gateway/tests/test_first_run_personal_search.py
           staging/coordination/deeptutor_gateway/tests/test_cold_independent_paper.py
+          staging/coordination/deeptutor_gateway/tests/test_paper_typesetting.py
+          staging/coordination/deeptutor_gateway/tests/test_answer_booklet.py
+          staging/coordination/deeptutor_gateway/tests/test_paper_blueprint_workbench.py
+          staging/coordination/deeptutor_gateway/tests/test_mixed_paper_export.py
           staging/coordination/deeptutor_gateway/tests/test_packaged_native_window.py
           staging/coordination/deeptutor_gateway/tests/test_desktop_package_resources.py
           staging/coordination/deeptutor_gateway/tests/test_word_search_batches.py
