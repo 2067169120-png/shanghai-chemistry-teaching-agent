@@ -111,6 +111,13 @@ def _word_content(row: Mapping[str, Any]) -> dict[str, Any]:
     )
 
 
+def _word_numbering_digest(row):
+    # Bind the numbering inputs to new previews separately. The long-lived
+    # source_basis of earlier saved papers must retain its original digest.
+    keys = ("selection_unit", "nested_section_starts", "printed_subpart_starts")
+    return _digest({key: row.get(key) for key in keys})
+
+
 def _read_verified(path: Path, digest: str) -> bytes:
     if not isinstance(digest, str) or not _SHA.fullmatch(digest):
         raise MixedPaperError("本地预览缺少内容校验值。")
@@ -676,6 +683,7 @@ class MixedPaperService:
                         "source_ref": base["source_ref"],
                         "settings": normalized[key],
                         "content_sha256": _digest(_word_content(row)),
+                        "numbering_sha256": _word_numbering_digest(row),
                     }
                 )
             elif item["kind"] == "personal_visual_theme":
@@ -1150,6 +1158,8 @@ class MixedPaperService:
                 if (
                     row.get("export_ready") is not True
                     or _digest(_word_content(row)) != frozen["content_sha256"]
+                    or ("numbering_sha256" in frozen
+                        and _word_numbering_digest(row) != frozen["numbering_sha256"])
                 ):
                     raise MixedPaperError("Word 题面、答案或范围已变化，请重新预览。")
                 row["points"] = frozen["settings"]["points"]

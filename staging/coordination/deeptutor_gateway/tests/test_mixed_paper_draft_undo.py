@@ -239,7 +239,7 @@ def test_old_approved_preview_cannot_export_after_edit_then_undo_same_payload(op
     assert result["status"] == "completed" and len(result["artifacts"]) == 4
 
 
-@pytest.mark.parametrize("tamper", ["missing_binding", "wrong_revision", "different_settings"])
+@pytest.mark.parametrize("tamper", ["missing_binding", "wrong_revision", "different_settings", "answer_layout"])
 def test_preview_request_must_match_saved_draft_and_revision(opened, tamper):
     service, store, session, _ = opened
     chosen = request(service, session)
@@ -247,6 +247,8 @@ def test_preview_request_must_match_saved_draft_and_revision(opened, tamper):
         chosen.pop("draft_binding")
     elif tamper == "wrong_revision":
         chosen["draft_binding"]["revision"] = "0" * 32
+    elif tamper == "answer_layout":
+        chosen["answer_sheet"] = False
     else:
         chosen["show_question_scores"] = True
     frozen = store.path.read_bytes()

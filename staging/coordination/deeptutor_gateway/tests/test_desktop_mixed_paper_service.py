@@ -241,6 +241,20 @@ def _request(service, **changes):
     }
 
 
+@pytest.mark.parametrize("name,new_value", [
+    ("selection_unit", "theme_big_question"), ("printed_subpart_starts", [2]), ("nested_section_starts", [2]),
+])
+def test_pagination_rejects_moved_word_boundaries_without_changing_saved_paper_identity(setup, name, new_value):
+    service, _, words, _, _ = setup
+    _add_word(service, words)
+    before = service.projection()["items"]
+    preview = service.create_preview(_request(service, answer_sheet=True))
+    words.row[name] = new_value
+    assert service.projection()["items"] == before
+    with pytest.raises(MixedPaperError, match="范围已变化"):
+        service.prepare_pagination(preview.preview_id, preview.preview_hash)
+
+
 def test_atomic_batch_preserves_other_drafts_and_replaces_without_partial_write(
     tmp_path,
 ):

@@ -54,9 +54,20 @@ _QUESTION = re.compile(
     r"(?:为什么|如何|哪些|哪项|(?<!无论)多少|是否(?:正确|合理|成立)|的是\s*[（(])"
 )
 _OPTION = re.compile(r"(?:^|\n)\s*[A-HＡ-Ｈ]\s*[．.、]", re.MULTILINE)
+# A label followed by a tab or space also occurs in printed answer keys.
+# A blank after “答案” may be an answer slot on the question paper itself.
 _ANSWER = re.compile(
-    r"【\s*(?:参考答案|答案|解析|详解|解答|分析)\s*】|(?:^|\n)\s*(?:参考答案|答案|解析|详解|解答)\s*[:：]"
+    r"[【\[]\s*(?:参考答案|答案|解析|详解|解答|分析|解题过程|解题思路|思路点拨)\s*[】\]]"
+    r"|(?:^|\n)\s*(?:参考答案|答案|解析|详解|解答)\s*[:：]"
+    r"|(?:^|\n)[ \t　]*(?:参考答案|答案|解析|详解)[ \t　]+(?=[^\s_＿（(])"
 )
+
+
+def contains_answer_marker(text: str) -> bool:
+    """Use the same boundary rules for indexing and the final student document."""
+    return bool(_ANSWER.search(text))
+
+
 _EXPLICIT_KEY_START = re.compile(r"^(?:【\s*(?:参考答案|答案)\s*】|(?:参考答案|答案)\s*[:：])")
 _INTERNAL_BLANK = re.compile(r"(?<=\S)[ \t\u3000]{3,}(?=[\u3400-\u9fff])")
 _HEADING = re.compile(

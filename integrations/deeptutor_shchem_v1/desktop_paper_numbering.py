@@ -14,7 +14,10 @@ from docx.oxml.ns import qn
 _NUMBER = r"[0-9０-９一二三四五六七八九十百]{1,8}(?:[-－—][0-9０-９]{1,3})?"
 _KIND = r"(?:即学即练|同步练习|随堂练习|针对训练|典例|例题|例|变式(?:训练|练习)?|练习|题)"
 LABEL = re.compile(rf"^\s*(?:第\s*(?P<han>[0-9０-９]{{1,3}})\s*题\s*[:：、.．]?|[【\[]\s*{_KIND}\s*(?P<example>{_NUMBER})\s*[】\]]|{_KIND}\s*(?P<bare>{_NUMBER})(?![0-9０-９一二三四五六七八九十百\-－—])\s*[:：、.．]?|(?P<arabic>[0-9０-９]{{1,3}})\s*(?:[．、]|\.(?![0-9０-９]))|(?P<score>[0-9０-９]{{1,3}})\s+(?=[（(][0-9０-９]+(?:\.[0-9]+)?\s*分))\s*")
-ANSWER_INTRO = re.compile(r"^\s*(?:【(?:参考答案|答案|解析|解答)】|(?:参考答案|答案|解析|解答)\s*[:：])\s*")
+ANSWER_INTRO = re.compile(
+    r"^\s*(?:[【\[]\s*(?:参考答案|答案|解析|解答|详解|分析)\s*[】\]]\s*[:：]?"
+    r"|(?:参考答案|答案|解析|解答|详解)\s*[:：]|(?:参考答案|答案|解析|详解)[ \t　]+)\s*"
+)
 REFERENCE = re.compile(r"第\s*([0-9０-９]{1,3})\s*题")
 RASTER_NOTICE = "图片里的原题号尚未改写，请按图片上方的本卷题号作答；图片内引用其他题号时仍须对照原题核对。"
 
@@ -41,7 +44,7 @@ def rewrite_references(text, mapping):
     return REFERENCE.sub(lambda m: '第' + str(mapping.get(str(int(m[1])), m[1])) + '题', text)
 
 
-def _segments(paragraph):
+def _segments(paragraph, *, preserve_tabs=False):
     """Ordinary text nodes plus one boundary token per non-text object.
 
     Keeping those positions lets explicit references after an OMML formula be
@@ -53,7 +56,9 @@ def _segments(paragraph):
         if child.tag in invisible:
             continue
         if child.tag == qn('w:r') or child.tag in wrappers:
-            yield from _segments(child)
+            yield from _segments(child, preserve_tabs=preserve_tabs)
+        elif preserve_tabs and child.tag == qn("w:tab"):
+            yield child
         elif child.tag == qn('w:t'):
             yield child
         else:
@@ -74,8 +79,11 @@ def _replace(paragraph, start, end, replacement):
         offset = hi
 
 
-def paragraph_text(paragraph):
-    return ''.join('\ufffc' if n is None else (n.text or '') for n in _segments(paragraph))
+def paragraph_text(paragraph, *, preserve_tabs=False):
+    return ''.join(
+        '\ufffc' if n is None else '\t' if n.tag == qn('w:tab') else (n.text or '')
+        for n in _segments(paragraph, preserve_tabs=preserve_tabs)
+    )
 
 
 def _paragraph(block):
@@ -155,11 +163,13 @@ def apply_word_numbering(clone, index, plan, *, answer=False, references=None):
     target = plan.labels.get(index) if not answer else None
     answer_offset = 0
     if answer:
-        body = paragraph_text(first)
+        # Tabs are separate Word nodes. Keep their single-character offsets
+        # while recognizing a pasted “答案<Tab>27. C”; never cross a formula.
+        body = paragraph_text(first, preserve_tabs=True)
         intro = ANSWER_INTRO.match(body)
         answer_offset = intro.end() if intro else 0
         label = leading_label(body[answer_offset:])
-        if label and label[1] in plan.mapping:
+        if label and label[1] in plan.mapping and body[answer_offset + label[0]:].strip():
             target = (label[1], plan.mapping[label[1]])
     # Right-to-left avoids cascading. Object boundaries remain explicit, so
     # text on opposite sides of a formula can never form a synthetic match.

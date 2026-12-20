@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import sys
@@ -95,22 +96,31 @@ def exercise(window, settle, capture, output):
         assert ('合成答案乙' in text) == (audience=='teacher')
     assert path.read_bytes()==original
     page_count = None
+    page_evidence = {}
     if getattr(sys, 'frozen', False):
         paginated=service.prepare_pagination(preview.preview_id,preview.preview_hash)
         model=paginated.preview_model
         page_count={role:model['pagination']['documents'][role]['page_count'] for role in ('student','teacher')}
         assert all(page_count.values())
-        # Capture real rendered PDF pages, not the content-only preview.
+        # Read the full native bitmap, never a cropped preview widget.
+        from PIL import Image
         for role in ('student','teacher'):
-            record=model['pagination']['documents'][role]['pages'][0]
-            data=service.image(paginated.preview_id,record['image_id'])['data']
-            from PySide6.QtWidgets import QLabel
-            from PySide6.QtGui import QPixmap
-            view=QLabel();pix=QPixmap();assert pix.loadFromData(data)
-            view.setPixmap(pix.scaledToHeight(900));view.show();settle()
-            capture(view,'paper-renumbered-'+role+'.png');view.close();view.deleteLater()
+            page_evidence[role] = []
+            for record in model['pagination']['documents'][role]['pages']:
+                data = service.image(paginated.preview_id, record['image_id'])['data']
+                assert sha256(data).hexdigest() == record['sha256']
+                with Image.open(BytesIO(data)) as image:
+                    assert image.size == (record['width'], record['height'])
+                    assert image.format == 'PNG' and abs(image.width / image.height - 210 / 297) < .002
+                    image.verify()
+                page_number = record['page_number']
+                suffix = '' if page_number == 1 else f'-{page_number}'
+                name = f'paper-renumbered-{role}{suffix}.png'
+                capture(data, name)
+                page_evidence[role].append({'file': name, 'sha256': record['sha256']})
     return {'real_word_import':True,'reordered_student_and_teacher':True,'source_bytes_unchanged':True,
             'reference_numbers_updated':True,'fixed_actions_800x700':True,'chinese_standard_buttons':True,
             'a4_exam_typography':True, 'aligned_native_choices':True, 'numbered_folios':True,
             'separate_answer_booklet':True,
-            'actual_pdf_pages':page_count,'raster_numbers_auto_rewritten':False,'model_calls':0}
+            'actual_pdf_pages':page_count, 'full_pdf_pages':page_evidence,
+            'raster_numbers_auto_rewritten':False,'model_calls':0}

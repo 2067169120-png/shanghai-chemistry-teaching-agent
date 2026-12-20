@@ -121,6 +121,7 @@ class _Source:
     digest: str
     document: Any
     blocks: list[Any]
+    chapter_positions: dict[str, int] | None = None
 
 
 @dataclass
@@ -137,6 +138,10 @@ class _Question:
 
 
 def _prepare(questions: list[dict]) -> list[_Question]:
+    from .desktop_word_question_index import contains_answer_marker
+    from .desktop_paper_numbering import paragraph_text
+    from .paper_typesetting import is_theme_heading
+
     if not isinstance(questions, list) or not 1 <= len(questions) <= 200:
         _fail("请先选择 1 至 200 道题目。")
     sources: dict[str, _Source] = {}
@@ -166,7 +171,7 @@ def _prepare(questions: list[dict]) -> list[_Question]:
         reader = WordNativeTextReader(source.document.styles.element)
         for index in (*context, *question):
             text = reader.read(source.blocks[index - 1]).text
-            if re.search(r"【\s*(?:参考答案|答案|解析|分析|解答)\s*】|(?:^|\n)\s*(?:参考答案|答案|解析|解答)\s*[:：]", text):
+            if contains_answer_marker(text):
                 _fail(f"第 {index} 段题面仍含答案标记，请修订题干和答案范围后导出。")
         points = item.get("points", 2)
         if isinstance(points, bool) or not isinstance(points, (int, float)) or not isfinite(points) or not 0 < points <= 1000:
@@ -177,6 +182,17 @@ def _prepare(questions: list[dict]) -> list[_Question]:
             _fail("题组的小题起点已失效，请重新核对选题范围。")
         chapter = item.get("chapter")
         chapter = chapter.strip() if isinstance(chapter, str) else ""
+        if chapter:
+            # No free-form metadata may insert new text on a student paper.
+            if source.chapter_positions is None:
+                source.chapter_positions = {}
+                for position, block in enumerate(source.blocks, 1):
+                    if block.tag == qn("w:p"):
+                        heading = paragraph_text(block).strip()
+                        if is_theme_heading(heading):
+                            source.chapter_positions.setdefault(heading, position)
+            if source.chapter_positions.get(chapter, question[0]) >= question[0]:
+                chapter = ""
         parts = item.get("printed_subpart_starts", []) if item.get("selection_unit") == "theme_big_question" else []
         if (not isinstance(parts, list) or any(type(n) is not int or n not in question for n in parts)
                 or parts != sorted(set(parts))):

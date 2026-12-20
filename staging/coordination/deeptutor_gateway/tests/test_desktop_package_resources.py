@@ -88,6 +88,42 @@ def test_child_report_must_match_the_exercised_bundle_and_files(tmp_path, invali
         trial._verify_report(tmp_path, report, build)
 
 
+def test_paper_report_rejects_clipped_repeated_and_missing_pages(tmp_path):
+    from PIL import Image
+    from copy import deepcopy
+
+    trial = _trial()
+    report = {
+        "paper_numbering": {"actual_pdf_pages": {"student": 2, "teacher": 1},
+                            "full_pdf_pages": {"student": [], "teacher": []}},
+        "screenshots": [],
+    }
+    pages = report["paper_numbering"]["full_pdf_pages"]
+    for role, count in report["paper_numbering"]["actual_pdf_pages"].items():
+        for i in range(count):
+            name = f"paper-renumbered-{role}" + (f"-{i+1}" if i else "") + ".png"
+            file = tmp_path / name
+            Image.new("L", (1489, 2105), 255 - i).save(file)
+            record = {"file": name, "sha256": hashlib.sha256(file.read_bytes()).hexdigest()}
+            pages[role].append(record)
+            report["screenshots"].append(record)
+    trial._verify_paper_pages(tmp_path, report)
+    duplicate = deepcopy(report)
+    duplicate["paper_numbering"]["full_pdf_pages"]["student"][1] = pages["student"][0]
+    with pytest.raises(ValueError, match="Unbound"):
+        trial._verify_paper_pages(tmp_path, duplicate)
+    omitted = deepcopy(report)
+    omitted["paper_numbering"]["full_pdf_pages"]["teacher"].clear()
+    with pytest.raises(ValueError, match="Missing"):
+        trial._verify_paper_pages(tmp_path, omitted)
+    record = pages["teacher"][0]
+    file = tmp_path / record["file"]
+    Image.new("L", (533, 533), 255).save(file)
+    record["sha256"] = hashlib.sha256(file.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="Incomplete A4"):
+        trial._verify_paper_pages(tmp_path, report)
+
+
 def test_declared_resources_exist_and_include_icons_schemas_and_runtime_hash_source():
     result = module.inventory()
     names = [row["path"] for row in result["files"]]

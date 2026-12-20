@@ -86,7 +86,12 @@ def run_probe(output: Path) -> int:
         assert not errors, errors
     def capture(widget, filename):
         path = output / filename
-        assert widget.grab().save(str(path))
+        if isinstance(widget, bytes):
+            # A PDF page can be taller than the available offscreen window.
+            # Keep the verified pixels unchanged, with no QWidget size limit.
+            path.write_bytes(widget)
+        else:
+            assert widget.grab().save(str(path))
         screenshots.append(dict(file=filename, sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
     try:
         with tempfile.TemporaryDirectory(prefix='shchem-package-state-') as state:

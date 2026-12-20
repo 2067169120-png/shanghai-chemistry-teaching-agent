@@ -31,6 +31,7 @@ ANALYSIS_INK = RGBColor(61, 58, 54)
 _MARKER = re.compile(
     r"[【\[]\s*(参考答案|答案|解析|详解|解答|分析|解题过程|解题思路|思路点拨)\s*[】\]]"
     r"|(?:^|(?<=[\s。；;]))(参考答案|答案|解析|详解|解答|解题过程|解题思路)\s*[:：]"
+    r"|(?:^|(?<=\n))[ \t　]*(参考答案|答案|解析|详解)(?=[ \t　]+|$)"
 )
 _NO_ANSWER = "原资料未单列答案。"
 _NO_SELECTION = "当前选定范围未识别到本题答案，请核对原教案与题答边界；这不表示原文没有答案。"
@@ -113,10 +114,10 @@ def _split(block, active):
             while stop > offset and text[stop - 1] in " \t　\n":
                 stop -= 1
             parts.append((active, _extract(block, offset, stop)))
-        marker = match[1] or match[2]
+        marker = match[1] or match[2] or match[3]
         active = "answer" if marker in ("参考答案", "答案") else "analysis"
         offset = match.end()
-        while offset < len(text) and text[offset] in " \t　:：":
+        while offset < len(text) and text[offset] in " \t　:：\n":
             offset += 1
     if text[offset:].strip():
         parts.append((active, _extract(block, offset, len(text))))
@@ -153,9 +154,13 @@ def _source_parts(blocks, plan):
                 )
                 if part and str(int(part[1])) in plan.mapping:
                     number = plan.mapping[str(int(part[1]))]
-                elif match and int(match[1]) in valid:
+                elif match and int(match[1]) in valid and (not current or plan.count > 1):
                     number = int(match[1])
                 else:
+                    number = None
+                if number is not None and (part or match).end() == len(text) and not part:
+                    # A bare numerical answer followed by punctuation, e.g.
+                    # “答案：1.”, must not be mistaken for an empty label.
                     number = None
                 if number is not None:
                     if label is not None and label != number and current:

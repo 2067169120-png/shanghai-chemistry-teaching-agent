@@ -250,3 +250,59 @@ def test_long_explanation_can_flow_and_additional_material_cannot_escape_to_stud
     assert not key.tables[0]._tbl.xpath(".//w:cantSplit")
     assert contents(key).count("长过程只供教师核对。") == 150
     assert "长过程" not in contents(student)
+
+
+def test_untrusted_chapter_metadata_cannot_supply_student_content():
+    doc = Document()
+    doc.add_paragraph("1. 选出的题目")
+    selection = item(doc, [1])
+    selection["chapter"] = "二、未核实的来源说明"
+    for paper in open_docs(mixed(selection)):
+        assert "未核实" not in contents(paper)
+
+
+def test_pasted_tabbed_key_rewrites_the_source_number_and_preserves_step_numbers():
+    doc = Document()
+    for text in ("【例27】题干", "答案\t27. C", "1. 第一步", "2. 第二步", "解析　依据原文。"):
+        doc.add_paragraph(text)
+    _, key = open_docs(mixed(item(doc, [1], [2, 3, 4, 5])))
+    assert "1.\t答案\tC" in [p.text for p in key.paragraphs]
+    assert "1. 第一步" in contents(key) and "2. 第二步" in contents(key)
+    assert key.tables[0].cell(0, 1).text == "依据原文。"
+
+
+def test_punctuated_numerical_answer_is_not_rewritten_to_its_new_question_number():
+    doc = Document()
+    doc.add_paragraph("27. 求数值")
+    doc.add_paragraph("【答案】27.")
+    _, teacher = open_docs(mixed(item(doc, [1], [2])))
+    assert "1.\t答案\t27." in [p.text for p in teacher.paragraphs]
+
+
+def test_answer_label_detection_stops_at_math_instead_of_erasing_a_numeric_value():
+    doc = Document()
+    doc.add_paragraph("27. 题干")
+    p = doc.add_paragraph("【答案】")
+    p._p.append(parse_xml(f'<m:oMath {nsdecls("m")}><m:r><m:t>n</m:t></m:r></m:oMath>'))
+    p.add_run("27. C")
+    _, key = open_docs(mixed(item(doc, [1], [2])))
+    assert "27. C" in contents(key) and key.element.xpath(".//m:oMath/m:r/m:t/text()") == ["n"]
+
+
+@pytest.mark.parametrize("label", ["解析　", "解析\t", "解析：", "[详解]", "【解析】"])
+def test_explicit_labels_split_only_the_answer_blocks_even_when_pasted_from_print(label):
+    from test_word_question_index import preview
+    from integrations.deeptutor_shchem_v1.desktop_word_question_index import index_word_questions
+
+    parts = ["【例23】选择气体。答案 ______", "答案　C", label + "比较气体体积。"]
+    selected, = index_word_questions(preview(*parts))
+    assert len(selected["question_blocks"]) == 1 and len(selected["answer_blocks"]) == 2
+    doc = Document()
+    for value in parts:
+        doc.add_paragraph(value)
+    student, teacher = open_docs(mixed(item(doc, [1], [2, 3])))
+    assert "比较气体体积" not in contents(student)
+    assert "1.\t答案\tC" in [p.text for p in teacher.paragraphs]
+    assert teacher.tables[0].cell(0, 1).text == "比较气体体积。"
+    with pytest.raises(WordQuestionExportError, match="答案标记"):
+        mixed(item(doc, [1, 3], [2]))

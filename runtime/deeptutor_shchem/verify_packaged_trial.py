@@ -265,6 +265,27 @@ def _verify_report(folder, report, build):
         seen.add(name)
 
 
+def _verify_paper_pages(folder, report):
+    """A valid screenshot hash alone does not demonstrate a complete A4 page."""
+    from PIL import Image
+
+    paper = report['paper_numbering']
+    emitted = {entry['file']: entry['sha256'] for entry in report['screenshots']}
+    for role in ('student', 'teacher'):
+        pages = paper.get('full_pdf_pages', {}).get(role, [])
+        if not pages or len(pages) != paper['actual_pdf_pages'][role]:
+            raise ValueError(f'Missing {role} paper pages')
+        for number, entry in enumerate(pages, 1):
+            suffix = '' if number == 1 else f'-{number}'
+            name = f'paper-renumbered-{role}{suffix}.png'
+            if entry.get('file') != name or not emitted.get(name) or emitted[name] != entry.get('sha256'):
+                raise ValueError(f'Unbound paper image: {name}')
+            with Image.open(folder / name) as image:
+                if image.format != 'PNG' or image.width < 1000 or abs(image.width / image.height - 210 / 297) >= .002:
+                    raise ValueError(f'Incomplete A4 page: {name}')
+                image.verify()
+
+
 def _run_probe(exe, temp, env, qa, build, *, folder, flag, filename, timeout):
     # The backup demo must be outside the source tree for the restored CLI launch.
     target = (temp if flag == 'package' else qa) / folder
@@ -370,6 +391,7 @@ def main():
         }
         desk = report['teacher_desk']
         paper = report['paper_numbering']
+        _verify_paper_pages(qa / 'probe', report)
         if (not all(paper.get(key) is True for key in (
                 'a4_exam_typography', 'aligned_native_choices', 'numbered_folios', 'separate_answer_booklet',
                 'source_bytes_unchanged', 'reference_numbers_updated', 'reordered_student_and_teacher'))
