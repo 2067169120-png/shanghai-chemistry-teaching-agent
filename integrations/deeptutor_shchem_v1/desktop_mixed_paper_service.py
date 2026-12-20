@@ -532,6 +532,7 @@ class MixedPaperService:
             "mode",
             "duration_minutes",
             "show_question_scores",
+            "answer_sheet",
             "basket_sha256",
             "section_order",
             "settings_by_key",
@@ -564,6 +565,7 @@ class MixedPaperService:
             type(duration) is not int
             or not 1 <= duration <= 300
             or type(show) is not bool
+            or type(payload.get("answer_sheet", False)) is not bool
             or payload.get("mode", "daily_practice")
             not in {"daily_practice", "mock_exam"}
         ):
@@ -769,6 +771,7 @@ class MixedPaperService:
                     }
                 )
         blockers = list(dict.fromkeys(blockers))
+        answer_sheet = payload.get("answer_sheet", bool(payload.get("draft_binding")))
         model = {
             "schema_version": PREVIEW_SCHEMA,
             "title": title.strip(),
@@ -776,6 +779,7 @@ class MixedPaperService:
             "mode": payload.get("mode", "daily_practice"),
             "duration_minutes": duration,
             "show_question_scores": show,
+            "answer_sheet": answer_sheet,
             "sections": sections,
             "stats": {
                 "section_count": len(sections),
@@ -783,7 +787,7 @@ class MixedPaperService:
                                 if all(section.get("scores_complete", True) for section in sections) else None),
                 "known_score": sum(section["points"] for section in sections),
             },
-            "notices": [_NOTICE],
+            "notices": [_NOTICE] + (["实际分页将单独排印答案与解析，原题保留在学生版。"] if answer_sheet else []),
             "blockers": blockers,
         }
         preview_hash = _digest(model)
@@ -1195,6 +1199,7 @@ class MixedPaperService:
             duration_minutes=model["duration_minutes"],
             show_student_scores=model["show_question_scores"],
             subtitle=model["subtitle"],
+            **({"answer_sheet": True} if model.get("answer_sheet") else {}),
         )
         if not all(
             isinstance(payload.get(key), bytes) and payload[key].startswith(b"PK")

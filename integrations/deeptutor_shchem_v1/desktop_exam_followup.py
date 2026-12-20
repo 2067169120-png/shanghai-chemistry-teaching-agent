@@ -72,7 +72,7 @@ def practice_request(task, basket, projection):
             raise ExamError('关联题目已移出题篮或内容发生变化，请重新核对并关联；不会悄悄换题。')
     return {'schema_version': 'shchem.desktop-mixed-paper-request.v1',
             'title': '复练 · ' + task['goal'][:80], 'subtitle': '根据考试第' + task['question'] + '题安排',
-            'mode': 'daily_practice', 'duration_minutes': 20, 'show_question_scores': True,
+            'mode': 'daily_practice', 'duration_minutes': 20, 'show_question_scores': True, 'answer_sheet': True,
             'basket_sha256': projection['basket_sha256'],
             'section_order': [r['key'] for r in linked], 'settings_by_key': {}}
 

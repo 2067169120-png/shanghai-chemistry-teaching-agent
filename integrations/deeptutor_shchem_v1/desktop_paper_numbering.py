@@ -92,10 +92,23 @@ class WordNumbering:
     first: int
     count: int
     parent_index: int | None = None
+    theme_parts: bool = False
 
 
 def plan_word(item, start):
     labels = {}
+    if item.theme_parts:
+        # A scored theme heading is not a numbered question. Use only the
+        # part starts already recognized and bound by the source index.
+        for index in item.theme_parts:
+            p = _paragraph(item.source.blocks[index - 1])
+            found = re.match(r"^\s*[（(]\s*(\d{1,2})\s*[）)]", paragraph_text(p)) if p is not None else None
+            if not found:
+                raise ValueError("小题编号与已选原文不符，请核对题目范围。")
+            labels[index] = (str(int(found[1])), start + len(labels))
+        mapping = {old: n for old, n in labels.values() if sum(v[0] == old for v in labels.values()) == 1}
+        parent = item.question[0] if item.question[0] not in labels else None
+        return WordNumbering(labels, mapping, start, len(labels), parent, True)
     starts = item.nested_starts or item.question
     first_family = None
     previous_number = None
@@ -156,7 +169,7 @@ def apply_word_numbering(clone, index, plan, *, answer=False, references=None):
             old = str(int(match[1]))
             if old in mapping and not (p is first and match.start() == 0 and target):
                 _replace(p, match.start(), match.end(), f'第{mapping[old]}题')
-    if not answer and index == plan.parent_index:
+    if not answer and index == plan.parent_index and not plan.theme_parts:
         label = leading_label(paragraph_text(first))
         if label:
             # The composer already supplies a new theme heading. Keep the
@@ -165,7 +178,10 @@ def apply_word_numbering(clone, index, plan, *, answer=False, references=None):
         first.get_or_add_pPr().get_or_add_numPr().get_or_add_numId().val = 0
     if target:
         label = leading_label(paragraph_text(first)[answer_offset:])
-        if label:
+        if plan.theme_parts and not answer:
+            original = re.match(r"^\s*[（(]\s*\d{1,2}\s*[）)]\s*", paragraph_text(first))
+            _replace(first, 0, original.end(), f'{target[1]}. ')
+        elif label:
             _replace(first, answer_offset, answer_offset + label[0], f'{target[1]}. ')
         else:
             run, node = OxmlElement('w:r'), OxmlElement('w:t')

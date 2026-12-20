@@ -3178,7 +3178,7 @@ class WordQuestionDialog(QDialog):
             set_status(
                 self.status,
                 "attention" if warnings else "success",
-                f"已导出 {len(selections)} 题的学生版与教师版练习，请检查图片、题目范围及参考答案。",
+                f"已导出 {len(selections)} 题的学生版与独立答案册，请核对题号、原图和解析。",
             )
             self._update_actions()
 

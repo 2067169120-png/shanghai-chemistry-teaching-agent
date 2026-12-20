@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import importlib.util
 import io
@@ -35,6 +34,7 @@ from pypdf import PdfReader
 
 if __package__:
     from .answer_diagrams import answer_diagram_png
+    from . import paper_typesetting as typography
     from .paper_format_presets import (
         PAPER_FORMAT_SCHEMA_VERSION,
         RENDER_RECEIPT_KIND,
@@ -48,6 +48,7 @@ if __package__:
         validate_render_receipts,
     )
 else:  # Direct CLI execution avoids importing the gateway package and its optional HTTP deps.
+    import paper_typesetting as typography
     from answer_diagrams import answer_diagram_png
     from paper_format_presets import (  # type: ignore[no-redef]
         PAPER_FORMAT_SCHEMA_VERSION,
@@ -67,7 +68,7 @@ RENDERER_SCHEMA_VERSION = "shchem.paper-export-renderer.v1"
 RENDER_BUNDLE_KIND = "paper_export_render_bundle"
 QA_REPORT_KIND = "paper_export_render_qa_report"
 HASH_MANIFEST_KIND = "paper_export_hash_manifest"
-RENDERER_VERSION = "1.1.0"
+RENDERER_VERSION = "1.2.0"
 
 _SOURCE_IMAGE_BLOCK_TYPES = {"image", "apparatus"}
 _CHOICE_ITEM_MARKERS = ("choice",)
@@ -286,14 +287,7 @@ def validate_render_bundle(value: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _set_style_fonts(style: Any, *, cjk: str, latin: str, size_pt: float) -> None:
-    style.font.name = latin
-    style.font.size = Pt(size_pt)
-    r_pr = style.element.get_or_add_rPr()
-    r_fonts = r_pr.get_or_add_rFonts()
-    r_fonts.set(qn("w:ascii"), latin)
-    r_fonts.set(qn("w:hAnsi"), latin)
-    r_fonts.set(qn("w:eastAsia"), cjk)
-    r_fonts.set(qn("w:cs"), latin)
+    typography.set_fonts(style, cjk, size_pt, latin)
 
 
 def _content_width_dxa(preset: Mapping[str, Any]) -> int:
@@ -313,18 +307,11 @@ def _set_run_font(
     bold: bool | None = None,
     color: RGBColor | None = None,
 ) -> None:
-    run.font.name = latin
-    run.font.size = Pt(size_pt)
+    typography.set_fonts(run, cjk, size_pt, latin)
     if bold is not None:
         run.bold = bold
     if color is not None:
         run.font.color.rgb = color
-    r_pr = run._element.get_or_add_rPr()
-    r_fonts = r_pr.get_or_add_rFonts()
-    r_fonts.set(qn("w:ascii"), latin)
-    r_fonts.set(qn("w:hAnsi"), latin)
-    r_fonts.set(qn("w:eastAsia"), cjk)
-    r_fonts.set(qn("w:cs"), latin)
 
 
 def _set_repeat_table_width(table: Any, width_dxa: int) -> None:
@@ -424,23 +411,6 @@ def _set_paragraph_bottom_border(paragraph: Any, color: str = "A6A6A6") -> None:
     bottom.set(qn("w:color"), color)
 
 
-def _add_field(paragraph: Any, instruction: str) -> None:
-    run = paragraph.add_run()
-    begin = OxmlElement("w:fldChar")
-    begin.set(qn("w:fldCharType"), "begin")
-    instr = OxmlElement("w:instrText")
-    instr.set(qn("xml:space"), "preserve")
-    instr.text = f" {instruction} "
-    separate = OxmlElement("w:fldChar")
-    separate.set(qn("w:fldCharType"), "separate")
-    display = OxmlElement("w:t")
-    display.text = "1"
-    end = OxmlElement("w:fldChar")
-    end.set(qn("w:fldCharType"), "end")
-    run._r.extend([begin, instr, separate, display, end])
-    _set_run_font(run, cjk="SimSun", latin="Times New Roman", size_pt=9)
-
-
 def _style_document(doc: DocumentType, preset: Mapping[str, Any]) -> None:
     layout = preset["page_layout"]
     body = layout["body"]
@@ -452,7 +422,7 @@ def _style_document(doc: DocumentType, preset: Mapping[str, Any]) -> None:
         size_pt=float(body["size_pt"]),
     )
     normal.paragraph_format.space_before = Pt(0)
-    normal.paragraph_format.space_after = Pt(2)
+    normal.paragraph_format.space_after = Pt(1)
     normal.paragraph_format.line_spacing = float(body["line_spacing"])
     normal.paragraph_format.widow_control = True
 
@@ -475,6 +445,9 @@ def _style_document(doc: DocumentType, preset: Mapping[str, Any]) -> None:
             body["latin_font"],
             float(layout["theme_heading"]["size_pt"]),
             bool(layout["theme_heading"]["bold"]),
+        ),
+        "ShChemMaterial": (
+            typography.MATERIAL, body["latin_font"], float(body["size_pt"]), False,
         ),
         "ShChemQuestion": (
             body["cjk_font"],
@@ -507,9 +480,20 @@ def _style_document(doc: DocumentType, preset: Mapping[str, Any]) -> None:
         style.paragraph_format.line_spacing = float(body["line_spacing"])
         style.paragraph_format.widow_control = True
 
+    typography.prepare_generated_styles(doc, layout)
+    for name in ("ShChemThemeHeading", "ShChemPaperMeta", "ShChemPaperTitle"):
+        styles[name].paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        styles[name].paragraph_format.keep_with_next = True
+    styles["ShChemMaterial"].paragraph_format.first_line_indent = Pt(2 * float(body["size_pt"]))
+    # Keep editable, non-default spacing for teachers' customized presets.
+    if body["line_spacing"] == 1.2 and body["size_pt"] == typography.BODY_SIZE:
+        for name in ("Normal", "ShChemMaterial", "ShChemQuestion", "ShChemPaperMeta"):
+            typography.line_height(styles[name].paragraph_format)
+    typography.line_height(styles["ShChemThemeHeading"].paragraph_format, layout["theme_heading"]["size_pt"] * 1.35)
+    typography.line_height(styles["ShChemPaperTitle"].paragraph_format, layout["title"]["size_pt"] * 1.35)
     styles["ShChemPaperTitle"].paragraph_format.space_after = Pt(3)
-    styles["ShChemThemeHeading"].paragraph_format.space_before = Pt(5)
-    styles["ShChemThemeHeading"].paragraph_format.space_after = Pt(2)
+    styles["ShChemThemeHeading"].paragraph_format.space_before = Pt(10)
+    styles["ShChemThemeHeading"].paragraph_format.space_after = Pt(5)
     styles["ShChemThemeHeading"].paragraph_format.keep_with_next = True
     # Keep labels with their content locally, not every question in a theme.
     styles["ShChemQuestion"].paragraph_format.keep_with_next = False
@@ -519,54 +503,23 @@ def _style_document(doc: DocumentType, preset: Mapping[str, Any]) -> None:
     styles["ShChemQuiet"].paragraph_format.space_after = Pt(1)
 
 
-def _populate_page_footer(paragraph: Any) -> None:
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    paragraph.paragraph_format.space_before = Pt(0)
-    paragraph.paragraph_format.space_after = Pt(0)
-    first = paragraph.add_run("第 ")
-    _set_run_font(first, cjk="SimSun", latin="Times New Roman", size_pt=9)
-    _add_field(paragraph, "PAGE")
-    middle = paragraph.add_run(" 页 / 共 ")
-    _set_run_font(middle, cjk="SimSun", latin="Times New Roman", size_pt=9)
-    _add_field(paragraph, "NUMPAGES")
-    last = paragraph.add_run(" 页")
-    _set_run_font(last, cjk="SimSun", latin="Times New Roman", size_pt=9)
-
-
-def _configure_section(doc: DocumentType, preset: Mapping[str, Any], visible: Mapping[str, Any]) -> None:
-    layout = preset["page_layout"]
+def _configure_section(
+    doc: DocumentType, preset: Mapping[str, Any], visible: Mapping[str, Any], *, audience: str | None = None,
+) -> None:
     section = doc.sections[0]
     section.page_width = Mm(210)
     section.page_height = Mm(297)
-    margins = layout["margins_mm"]
+    margins = preset["page_layout"]["margins_mm"]
     section.top_margin = Mm(float(margins["top"]))
     section.bottom_margin = Mm(float(margins["bottom"]))
     section.left_margin = Mm(float(margins["left"]))
     section.right_margin = Mm(float(margins["right"]))
-    section.header_distance = Mm(8)
-    section.footer_distance = Mm(8)
-    section.different_first_page_header_footer = True
-
-    header = section.header
-    header.is_linked_to_previous = False
-    header_paragraph = header.paragraphs[0]
-    header_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    header_paragraph.paragraph_format.space_after = Pt(0)
-    run = header_paragraph.add_run(visible["header"]["text_zh"])
-    _set_run_font(run, cjk="SimSun", latin="Times New Roman", size_pt=9, color=RGBColor(89, 89, 89))
-
-    first_header = section.first_page_header
-    first_header.is_linked_to_previous = False
-    first_header_paragraph = first_header.paragraphs[0]
-    first_header_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    first_header_paragraph.paragraph_format.space_after = Pt(0)
-
-    footer = section.footer
-    footer.is_linked_to_previous = False
-    _populate_page_footer(footer.paragraphs[0])
-    first_footer = section.first_page_footer
-    first_footer.is_linked_to_previous = False
-    _populate_page_footer(first_footer.paragraphs[0])
+    section.header_distance = Mm(8.4)
+    section.footer_distance = Mm(7.7)
+    title = visible["header"]["text_zh"]
+    typography.running_matter(
+        section, title, audience, contract_header=title if audience is None else None
+    )
 
 
 def _add_title_block(
@@ -661,6 +614,8 @@ def _append_block_to_paragraph(paragraph: Any, block: Mapping[str, Any]) -> bool
     text = block.get("text_zh")
     if block_type in {"paragraph", "formula", "structure", "table"} and text:
         run = paragraph.add_run(text)
+        if block_type == "paragraph":
+            typography.keep_answer_blanks(paragraph)
         if block_type in {"formula", "structure"}:
             inherited_size = (
                 paragraph.style.font.size.pt
@@ -1121,7 +1076,7 @@ def _add_shared_material(
     # Consecutive one-cell tables can coalesce in Word, pushing a whole group
     # away from the title and splitting a material label from its image.
     # Ordinary inline paragraphs keep the figure and first question in flow.
-    paragraph = doc.add_paragraph(style="ShChemQuestion")
+    paragraph = doc.add_paragraph(style="ShChemMaterial")
     paragraph.paragraph_format.keep_with_next = True
     paragraph.paragraph_format.space_after = Pt(1)
     label = paragraph.add_run("【共同材料】")
@@ -1148,7 +1103,7 @@ def _add_shared_material(
         target = (
             paragraph
             if index == 0
-            else doc.add_paragraph(style="ShChemQuestion")
+            else doc.add_paragraph(style="ShChemMaterial")
         )
         target.paragraph_format.keep_with_next = keep_next
         if not _append_block_to_paragraph(target, block):
@@ -1624,9 +1579,9 @@ def _add_theme_sections(
             and summary.endswith(("具体化学语义标签仍待入库。", "具体化学语义标签仍待人审。"))
         )
         if summary and not internal_placeholder:
-            context = doc.add_paragraph(style="ShChemQuiet")
+            context = doc.add_paragraph(style="ShChemMaterial")
             context.paragraph_format.keep_with_next = True
-            context.add_run("主题情境：" + summary)
+            context.add_run(summary)
         for printed_index, printed in enumerate(section["printed_questions"]):
             placed_materials = [
                 material for material in material_schedule.get(printed_index, [])
@@ -1708,9 +1663,15 @@ def _add_theme_sections(
                         if show_question_scores:
                             prefix += f"（{_format_score(atomic['score'])} 分）"
                     prefix_run = question.add_run(prefix)
-                    _set_run_font(prefix_run, cjk="SimSun" if source_image_question else "SimHei", latin="Times New Roman", size_pt=max(8.0, body_size_pt - 1.5) if source_image_question else body_size_pt, bold=not source_image_question, color=RGBColor(89, 89, 89) if source_image_question else None)
+                    if source_image_question:
+                        _set_run_font(prefix_run, cjk=typography.BODY, size_pt=max(9, body_size_pt - 1))
+                    elif atomic_index == 0:
+                        typography.question_indent(question, body_size_pt)
+                    else:
+                        question.paragraph_format.left_indent = Pt(typography.HANGING_PT)
                     if question_blocks:
-                        question.add_run(" ")
+                        if prefix and not prefix.endswith(" "):
+                            question.add_run(" ")
                 _add_content_blocks(
                     doc,
                     question_blocks,
@@ -1902,7 +1863,7 @@ def _docx_image_alt_texts(path: Path) -> list[str]:
 
 
 def _normalize_text(value: str) -> str:
-    return re.sub(r"\s+", "", value).replace(" ", "")
+    return re.sub(r"\s+", "", value).replace("\u2060", "")
 
 
 def _secret_hits(text: str) -> list[str]:
@@ -2600,7 +2561,7 @@ def render_export_bundle(
                 f"{layout['body']['latin_font']} Latin; "
                 f"{layout['body']['line_spacing']} line spacing"
             ),
-            "header_footer": "quiet centered header; 第 x 页 / 共 y 页 footer",
+            "header_footer": "ruled header and right-aligned page count with short paper title",
             "named_override_zh": "项目试卷合同覆盖通用文档预设；不声称为考试院官方印刷规范。",
         },
         "artifacts": artifact_records,

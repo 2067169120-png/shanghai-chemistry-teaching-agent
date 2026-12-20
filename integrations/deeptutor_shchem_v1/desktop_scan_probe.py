@@ -47,15 +47,15 @@ def verify_answer_openings(path):
             page = pdf[index]
             textpage = page.get_textpage()
             text = textpage.get_text_range()
-            for match in re.finditer(r'【答案】\s*([12])[.．]', text):
+            for match in re.finditer(r'(?m)^\s*([12])[.．]\s*答\s*案', text):
                 answers[int(match[1])] = index
-                assert '参考答案' in text, 'Generated answer heading became orphaned'
+                assert '合成答案' in text and '看图作答' not in text
             bounds = sorted((obj.get_bounds() for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE])),
                             key=lambda b: -b[3])
             images.extend(index for _ in bounds)
             textpage.close();page.close()
-    assert len(images)==4 and set(answers)=={1,2}, 'Unexpected synthetic PDF content'
-    assert answers[1]==images[1] and answers[2]==images[3], 'Answer label split from its picture'
+    assert len(images)==2 and set(answers)=={1,2}, 'Unexpected synthetic answer key'
+    assert answers[1]==images[0] and answers[2]==images[1], 'Answer label split from its picture'
     return True
 
 

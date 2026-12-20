@@ -135,7 +135,7 @@ def validate_edits(edits, images):
 @lru_cache(maxsize=128)
 def _number_font(size):
     # Only numeric glyphs are painted. Fonts are used locally, never copied.
-    for family in ('arial.ttf', 'DejaVuSans.ttf'):
+    for family in ('times.ttf', 'LiberationSerif-Regular.ttf', 'DejaVuSerif.ttf', 'arial.ttf', 'DejaVuSans.ttf'):
         try:
             return ImageFont.truetype(family, size)
         except OSError:

@@ -1420,7 +1420,7 @@ class WordQuestionService:
                 raise WordQuestionError("所选题目中有题答边界待修订，请先调整后导出。")
             row["source_bytes"] = inventory[row["source_id"]][0].content
         payload = export_word_questions(
-            title, rows, show_student_scores=show_student_scores
+            title, rows, show_student_scores=show_student_scores, answer_sheet=True
         )
         folder = self.facade.paths.state_root / "word-question-exports" / uuid4().hex
         folder.mkdir(parents=True, exist_ok=False)

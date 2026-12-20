@@ -129,9 +129,12 @@ class MixedPaperPanel(QWidget):
         self.show_scores = QCheckBox("学生题面额外显示分数")
         self.show_scores.setChecked(legacy_model.show_question_scores)
         root.addWidget(self.show_scores)
+        self.include_questions = QCheckBox("教师版附原题（逐题讲评）")
+        self.include_questions.setToolTip("默认单独排印答案与解析。勾选后保留原题、答案和来源。")
+        root.addWidget(self.include_questions)
         root.addWidget(
             _label(
-                "默认不额外标分；教师版每题有分。原题自带的分数和答题区域保持原样。",
+                "A4 模拟卷版式。默认导出独立答案与解析，分值和来源列于册末。原题分数和答题区保留。",
                 "MutedLabel",
             )
         )
@@ -280,6 +283,7 @@ class MixedPaperPanel(QWidget):
         self.mode.currentIndexChanged.connect(self._edited)
         self.duration.valueChanged.connect(self._edited)
         self.show_scores.toggled.connect(self._edited)
+        self.include_questions.toggled.connect(self._edited)
         self.preview_button.clicked.connect(self._preview_request)
         self.export_button.clicked.connect(self._export_request)
         self._update_actions()
@@ -564,6 +568,7 @@ class MixedPaperPanel(QWidget):
             "mode": self.mode.currentData(),
             "duration_minutes": self.duration.value(),
             "show_question_scores": self.show_scores.isChecked(),
+            "answer_sheet": not self.include_questions.isChecked(),
         }
 
     def request(self):
@@ -726,6 +731,7 @@ class MixedPaperPanel(QWidget):
                 self.duration.setValue(legacy.duration_minutes)
                 self.mode.setCurrentIndex(max(0, self.mode.findData(legacy.mode)))
                 self.show_scores.setChecked(legacy.show_question_scores)
+                self.include_questions.setChecked(False)
             finally:
                 self._rendering = False
         return True
@@ -742,6 +748,7 @@ class MixedPaperPanel(QWidget):
             self.duration.setValue(values.get("duration_minutes", 40))
             self.mode.setCurrentIndex(max(0, self.mode.findData(values.get("mode", "daily_practice"))))
             self.show_scores.setChecked(values.get("show_question_scores", False))
+            self.include_questions.setChecked(not values.get("answer_sheet", True))
         finally:
             self._rendering = False
 
@@ -1085,6 +1092,7 @@ class MixedPaperPanel(QWidget):
             self.mode,
             self.duration,
             self.show_scores,
+            self.include_questions,
             self.sections,
         ):
             field.setEnabled(enabled and (not self._title_recovered_needs_save or field in (self.title, self.subtitle)))

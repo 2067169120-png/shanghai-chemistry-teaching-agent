@@ -34,7 +34,10 @@ def check_binding_value(value, claimed, request=None):
         ui = payload.get("settings_ui", {})
         expected = {**ui, "section_order": payload.get("order"),
                     "settings_by_key": {key: payload.get("settings", {}).get(key) for key in payload.get("order", [])}}
+        expected.setdefault("answer_sheet", True)
         actual = {key: request.get(key) for key in expected}
+        if "answer_sheet" not in request:
+            actual["answer_sheet"] = True
         if digest(actual) != digest(expected):
             raise DraftConflictError("预览请求与已保存草稿不一致，请先保存本次编排。")
 
@@ -52,12 +55,13 @@ def validate_payload(payload, items=None):
         or set(settings) != set(order + excluded)):
         raise DesktopStateError("草稿题目顺序或移除记录不完整，原稿未覆盖。")
     ui = payload.get("settings_ui", {})
-    if (not isinstance(ui, dict) or set(ui) - {"title", "subtitle", "mode", "duration_minutes", "show_question_scores"}
+    if (not isinstance(ui, dict) or set(ui) - {"title", "subtitle", "mode", "duration_minutes", "show_question_scores", "answer_sheet"}
         or not isinstance(ui.get("title", ""), str) or len(ui.get("title", "")) > 120
         or not isinstance(ui.get("subtitle", ""), str) or len(ui.get("subtitle", "")) > 180
         or ui.get("mode", "daily_practice") not in {"daily_practice", "mock_exam"}
         or type(ui.get("duration_minutes", 40)) is not int or not 1 <= ui.get("duration_minutes", 40) <= 300
-        or type(ui.get("show_question_scores", False)) is not bool):
+        or type(ui.get("show_question_scores", False)) is not bool
+        or type(ui.get("answer_sheet", True)) is not bool):
         raise DesktopStateError("草稿卷面设置无法读取，原稿未覆盖。")
     for key, raw in settings.items():
         if not isinstance(raw, dict):

@@ -110,7 +110,7 @@ def build_theme_blocks(item, assets, audience, *, show_scores=False, start_numbe
     original_numbers = {}
     if start_number is not None:
         from copy import deepcopy
-        from .desktop_paper_numbering import leading_label, rewrite_references
+        from .desktop_paper_numbering import rewrite_references
         content = deepcopy(content)
         rows = content["theme"]["printed_questions"]
         mapping = {str(q["question_number"]): start_number + i for i, q in enumerate(rows)}
@@ -217,7 +217,7 @@ def build_theme_blocks(item, assets, audience, *, show_scores=False, start_numbe
                     text(f"{atomic.get('part_label') or ''} 来源答案待补充，未推导或借用其他题答案。")
                 elif not has_body_image(answer):
                     text(without_original_label(answer.get("answer_body"), printed))
-                    text(answer.get("analysis"))
+                    text(answer.get("analysis"), style="analysis")
                     for expression in answer.get("chemical_expressions", []):
                         text(expression.get("raw"))
                     for point in answer.get("scoring_points", []):
@@ -349,6 +349,9 @@ def append_personal_visual_theme(document, item, assets, audience, ordinal=1, sh
     Physical pagination still requires the caller's real PDF render/preview.
     """
     from docx.shared import Emu, Pt
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from .paper_format_presets import _chinese_number
+    from .paper_typesetting import keep_answer_blanks
 
     if type(ordinal) is not int or ordinal < 1:
         _fail("完整主题顺序无效。")
@@ -357,7 +360,10 @@ def append_personal_visual_theme(document, item, assets, audience, ordinal=1, sh
     def style(name):
         return name if name in document.styles else "Normal"
 
-    heading = document.add_paragraph(f"题组 {ordinal} · {item['title_zh']}", style("ShChemThemeHeading"))
+    # A selection appended to an arbitrary teacher document doesn't own the
+    # surrounding theme numbering. Only a composed paper supplies start_number.
+    prefix = f"{_chinese_number(ordinal)}、" if start_number is not None else f"题组 {ordinal} · "
+    heading = document.add_paragraph(prefix + item["title_zh"], style("ShChemThemeHeading"))
     heading.paragraph_format.keep_with_next = True
     section = document.sections[-1]
     width = int(section.page_width - section.left_margin - section.right_margin)
@@ -372,12 +378,17 @@ def append_personal_visual_theme(document, item, assets, audience, ordinal=1, sh
         check_read_cancelled()
         if block["kind"] == "text":
             style_name = {"heading": "ShChemQuestion", "note": "ShChemQuiet"}.get(block["style"], "ShChemQuestion")
+            if block["group_id"].startswith(("theme:context", "shared:")):
+                style_name = "ShChemMaterial"
             paragraph = document.add_paragraph(block["text"], style(style_name))
+            if block["group_id"].startswith("question:"):
+                keep_answer_blanks(paragraph)
             estimated = _text_height(paragraph, width)
         else:
             descriptor = descriptors[block["asset_id"]]
             fitted_width = widths[block["asset_id"]]
             paragraph = document.add_paragraph()
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
             paragraph.paragraph_format.keep_together = True
             paragraph.paragraph_format.keep_with_next = False
             paragraph.paragraph_format.space_before = Pt(0)

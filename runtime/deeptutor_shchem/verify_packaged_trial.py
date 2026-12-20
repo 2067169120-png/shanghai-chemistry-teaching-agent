@@ -369,8 +369,18 @@ def main():
             'import_available': True, 'empty_counts_known': True,
         }
         desk = report['teacher_desk']
+        paper = report['paper_numbering']
+        if (not all(paper.get(key) is True for key in (
+                'a4_exam_typography', 'aligned_native_choices', 'numbered_folios', 'separate_answer_booklet',
+                'source_bytes_unchanged', 'reference_numbers_updated', 'reordered_student_and_teacher'))
+                or not all(paper['actual_pdf_pages'][role] > 0 for role in ('student', 'teacher'))):
+            raise ValueError('Missing native paper formatting or dual PDF pagination')
         if (report['module_origin'] != 'bundle' or report['first_run_search'] != first_run
-                or not desk['home_search'] or not desk['compact_timer'] or desk['textbook_books'] != 5
+                or not all(desk.get(key) is True for key in (
+                    'home_search', 'compact_timer', 'same_local_time_on_home_and_shelf',
+                    'pinned_work_title', 'compact_student_consent_cancelled',
+                ))
+                or desk['textbook_books'] != 5 or desk['model_calls'] != 0
                 or not report['pdf_pages'] or report['uncaught_errors'] != []):
             raise ValueError('Incomplete first-run, textbook, navigation or rendering checks')
         restored = _restored_directory(temp / 'probe', report['lesson_backup'])
@@ -395,6 +405,8 @@ def main():
         for key, folder, flag, filename, timeout in WORKFLOWS:
             report[key] = _run_probe(exe, temp, env, qa, build, folder=folder,
                                      flag=flag, filename=filename, timeout=timeout)
+        if report['work_batch']['checks'].get('score_and_pending_without_catalog') is not True:
+            raise ValueError('Missing batch review without local curriculum')
         report.update(source_commit=sha, workflow_run=run_id, executable_sha256=executable_sha,
                       normal_native_start_and_close=True, detached_directory=True,
                       cleared_python_and_workspace_environment=True, system_fonts_bundled=False)

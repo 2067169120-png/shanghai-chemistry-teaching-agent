@@ -105,7 +105,9 @@ def test_export_preserves_native_subscripts_table_source_and_roles(practice):
     student = Document(service.artifact_path(result["export_id"], "student"))
     teacher = Document(service.artifact_path(result["export_id"], "teacher"))
     assert "【答案】" not in "\n".join(p.text for p in student.paragraphs)
-    assert "【答案】A" in "\n".join(p.text for p in teacher.paragraphs)
+    assert teacher.paragraphs[1].text == "答案与解析"
+    assert any("\t答案\t" in p.text for p in teacher.paragraphs)
+    assert any(p.text == "A" or p.text.endswith("\t答案\tA") for p in teacher.paragraphs)
     assert len(student.tables) == len(teacher.tables) == 1
     assert student.tables[0].cell(1, 1).text == "条件一"
     assert any(

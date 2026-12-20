@@ -18,7 +18,9 @@ def test_six_complete_tasks_only_route_to_existing_workspaces():
 
 @pytest.mark.parametrize('query,key',[('打印','paper'),('讲评','exam'),('改分','followup'),
     ('备份','save'),('批改','grading'),('PPT','lesson'),('月考 Excel','exam'),
-    ('图片题库 待处理批次', 'paper'), ('窄窗 状态与暂存', 'grading')])
+    ('图片题库 待处理批次', 'paper'), ('窄窗 状态与暂存', 'grading'),
+    ('匿名学生 保留期限', 'grading'), ('教材章节目录 评分', 'grading'), ('详情 重命名', 'save'),
+    ('模拟卷 字体', 'paper'), ('华文中宋 页码', 'paper'), ('答案与解析 教师版', 'paper')])
 def test_teacher_words_find_the_right_task(query,key):
     assert key in {s.key for s in search_scenarios(query)}
 

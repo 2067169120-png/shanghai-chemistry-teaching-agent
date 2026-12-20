@@ -15,12 +15,13 @@ from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Inches, Pt, RGBColor
+from docx.shared import Emu, Pt, RGBColor
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from .desktop_handout_candidates import HandoutCandidateError, HandoutCandidateService
 from .desktop_state import utc_now
+from .paper_typesetting import BODY, BODY_SIZE, arrange_options, keep_answer_blanks, set_fonts, line_height
 
 EXPORT_KIND = "native_handout_practice_export"
 DRAFT_ID = "HANDOUT-PRACTICE-SELECTION"
@@ -165,74 +166,23 @@ class NativeParagraphs:
             ) from exc
 
 
-def _font(style: Any, size: int) -> None:
-    style.font.name = "Times New Roman"
-    style.font.size = Pt(size)
-    style.font.color.rgb = RGBColor(0, 0, 0)
-    style.element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), "宋体")
-    for element in style.element.xpath("./w:pPr/w:pBdr"):
-        element.getparent().remove(element)
-    fonts = style.element.get_or_add_rPr().get_or_add_rFonts()
-    for attr in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
-        fonts.attrib.pop(qn("w:" + attr), None)
-
-
 def _new_document(title: str, teacher: bool) -> Any:
-    document = Document()
-    document.core_properties.author = "沪上化学智研台"
-    document.core_properties.title = title
-    document.core_properties.subject = "讲义选题练习"
-    section = document.sections[0]
-    section.page_width, section.page_height = Inches(8.5), Inches(11)
-    section.top_margin = section.bottom_margin = Inches(0.65)
-    section.left_margin = section.right_margin = Inches(0.75)
-    for name, size in (
-        ("Normal", 12),
-        ("Title", 20),
-        ("Subtitle", 12),
-        ("Heading 1", 14),
-        ("Heading 2", 12),
-    ):
-        _font(document.styles[name], size)
-    normal = document.styles["Normal"].paragraph_format
-    normal.line_spacing = 1.15 if teacher else 1.25
-    normal.space_after = Pt(6)
-    for name, before, after in (
-        ("Title", 0, 6),
-        ("Subtitle", 0, 8),
-        ("Heading 1", 14, 6),
-        ("Heading 2", 12, 6),
-    ):
-        fmt = document.styles[name].paragraph_format
-        fmt.space_before, fmt.space_after = Pt(before), Pt(after)
-    document.styles["Subtitle"].font.italic = False
-    document.add_paragraph(title, "Title")
-    document.add_paragraph("教师参考答案" if teacher else "学生练习", "Subtitle")
-    document.add_paragraph(
-        "按练习编号与原题号对应讲评。以下为原讲义配对的非官方参考答案，尚未独立验证化学正确性。"
-        if teacher
-        else "请按原题要求作答，必要时在题后空白处写出推理或计算过程。"
+    from .desktop_word_question_export import _new_document as paper_document
+    return paper_document(
+        title, teacher, subject="讲义选题练习", answer_sheet=teacher,
     )
-    if not teacher:
-        document.add_paragraph(
-            "姓名 ____________________    班级 __________    日期 __________"
-        )
-    # A page number is useful when the teacher prints multiple sheets.
-    footer = section.footer.paragraphs[0]
-    footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    field = OxmlElement("w:fldSimple")
-    field.set(qn("w:instr"), "PAGE")
-    footer._p.append(field)
-    return document
 
 
-def _append_native(document: Any, paragraphs: list[Any]) -> None:
+def _append_native(document: Any, paragraphs: list[Any], *, teacher: bool) -> None:
+    blocks = []
     for source in paragraphs:
         if isinstance(source, Table):
             _append_table(document, source)
+            blocks.append(document.tables[-1]._tbl)
             continue
         target = document.add_paragraph()
         target.paragraph_format.widow_control = True
+        blocks.append(target._p)
         for run in source.runs:
             result = target.add_run(run.text)
             # Preserve chemistry's superscript/subscript and original emphasis;
@@ -242,6 +192,10 @@ def _append_native(document: Any, paragraphs: list[Any]) -> None:
                     element = run._r.rPr.find(qn("w:" + tag))
                     if element is not None:
                         result._r.get_or_add_rPr().append(deepcopy(element))
+        if not teacher:
+            keep_answer_blanks(target)
+    if not teacher:
+        arrange_options(document, blocks)
 
 
 def _append_table(document: Any, source: Table) -> None:
@@ -255,19 +209,21 @@ def _append_table(document: Any, source: Table) -> None:
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
     for node in clone.tblPr.findall(qn("w:tblInd")):
         clone.tblPr.remove(node)
+    section = document.sections[0]
+    usable = Emu(section.page_width - section.left_margin - section.right_margin)
     width = clone.tblPr.find(qn("w:tblW"))
     if width is not None:
-        width.set(qn("w:w"), "10080")
+        width.set(qn("w:w"), str(usable.twips))
         width.set(qn("w:type"), "dxa")
     grid = clone.tblGrid.gridCol_lst
     total = sum(int(col.w) for col in grid)
-    scale = int(Inches(7)) / total if total else 1
+    scale = int(usable) / total if total else 1
     for col in grid:
         col.w = int(col.w * scale)
     borders = OxmlElement("w:tblBorders")
     for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
         edge = OxmlElement("w:" + side)
-        for attr, value in (("val", "single"), ("sz", "4"), ("color", "D9D9D9")):
+        for attr, value in (("val", "single"), ("sz", "4"), ("color", "000000")):
             edge.set(qn("w:" + attr), value)
         borders.append(edge)
     old = clone.tblPr.find(qn("w:tblBorders"))
@@ -303,25 +259,17 @@ def _append_table(document: Any, source: Table) -> None:
                 edge.set(qn("w:type"), "dxa")
                 margins.append(edge)
             cell._tc.get_or_add_tcPr().append(margins)
-            if index == 0:
-                shading = OxmlElement("w:shd")
-                shading.set(qn("w:fill"), "EDEDED")
-                cell._tc.get_or_add_tcPr().append(shading)
             for paragraph in cell.paragraphs:
                 paragraph.style = document.styles["Normal"]
                 fmt = paragraph.paragraph_format
                 fmt.space_before, fmt.space_after = Pt(3), Pt(3)
-                fmt.line_spacing = 1.15
+                line_height(fmt, 15)
                 fmt.left_indent = fmt.right_indent = fmt.first_line_indent = Pt(0)
                 fmt.keep_with_next = False
                 if index == 0:
                     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
                 for run in paragraph.runs:
-                    run.font.size = Pt(12)
-                    run.font.name = "Times New Roman"
-                    run._r.get_or_add_rPr().get_or_add_rFonts().set(
-                        qn("w:eastAsia"), "宋体"
-                    )
+                    set_fonts(run, BODY, BODY_SIZE)
                     run.font.color.rgb = RGBColor(0, 0, 0)
     document.add_paragraph().paragraph_format.space_after = Pt(0)
 
@@ -333,6 +281,9 @@ def build_documents(
     workspace: Path,
     answer_lines: int,
 ) -> dict[str, dict[str, Any]]:
+    from .paper_export_renderer import _set_paragraph_bottom_border
+    from .desktop_answer_booklet import AnswerBooklet
+
     native = NativeParagraphs(workspace)
     # Validate both roles before authoring either output.
     content = [
@@ -341,6 +292,9 @@ def build_documents(
     artifacts = {}
     for role, teacher in (("student", False), ("teacher", True)):
         document = _new_document(title, teacher)
+        booklet = AnswerBooklet(document) if teacher else None
+        if booklet:
+            booklet.note("", "原讲义配对的非官方参考答案，尚未独立验证化学正确性。")
         previous_group = None
         for index, (item, (question, answer)) in enumerate(
             zip(items, content, strict=True), 1
@@ -353,6 +307,12 @@ def build_documents(
             if group != previous_group:
                 document.add_paragraph(item["parent_title"], "Heading 1")
                 previous_group = group
+            if booklet:
+                start = len(document.element.body) - 1
+                _append_native(document, answer, teacher=True)
+                booklet.imported(index, start)
+                booklet.note(item["source_name"], f"练习 {index} 对应原题号 {item['printed_number']}")
+                continue
             document.add_paragraph(f"练习 {index}", "Heading 2")
             source = document.add_paragraph(
                 f"来源：{item['source_name']}；原题号 {item['printed_number']}"
@@ -360,11 +320,13 @@ def build_documents(
             source.paragraph_format.keep_with_next = True
             for run in source.runs:
                 run.font.size = Pt(10)
-            _append_native(document, answer if teacher else question)
-            if not teacher:
-                for _ in range(answer_lines):
-                    blank = document.add_paragraph(" ")
-                    blank.paragraph_format.space_after = Pt(6)
+            _append_native(document, question, teacher=False)
+            for _ in range(answer_lines):
+                blank = document.add_paragraph(" ")
+                blank.paragraph_format.space_after = Pt(3)
+                _set_paragraph_bottom_border(blank, color="595959")
+        if booklet:
+            booklet.finish()
         path = folder / FILES[role]
         document.save(path)
         artifacts[role] = {

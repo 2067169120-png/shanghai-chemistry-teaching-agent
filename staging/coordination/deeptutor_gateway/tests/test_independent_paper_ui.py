@@ -54,6 +54,23 @@ def create(workspace):
     return panel
 
 
+def test_answer_booklet_default_and_teacher_copy_preference_survive_reopening(workspace):
+    shell, _, _, _, _, tasks = workspace
+    panel = create(workspace)
+    assert panel.request()["answer_sheet"] is True
+    first = panel.facade.paper_id
+    panel.include_questions.click()
+    assert not panel.request()["answer_sheet"]
+    assert panel._draft_session.current.record["payload"]["settings_ui"]["answer_sheet"] is False
+    shell.refresh(selected=first)
+    shell.open_button.click()
+    tasks.flush()
+    reopened = shell._mixed_panel
+    assert reopened.include_questions.isChecked() and not reopened.request()["answer_sheet"]
+    reopened.include_questions.click()
+    assert reopened.request()["answer_sheet"] is True
+
+
 def test_entry_is_read_only_until_explicit_new_and_reopens_from_selected_saved_paper(workspace):
     shell, page, _, store, _, tasks = workspace
     assert shell._mixed_panel is None and not shell.open_button.isEnabled()

@@ -608,7 +608,8 @@ class MixedPaperPaginationDialog(QDialog):
             root.addWidget(_label("待处理：\n" + "\n".join(str(x) for x in data["blockers"]), "StatusAttention"))
         self.tabs = QTabWidget()
         self.tabs.setMinimumWidth(0)
-        for audience, title in (("student", "学生版"), ("teacher", "教师版（含答案）")):
+        teacher_title = "答案与解析" if data.get("answer_sheet") else "教师版（含答案）"
+        for audience, title in (("student", "学生版"), ("teacher", teacher_title)):
             body = QWidget()
             layout = QVBoxLayout(body)
             label = _label("请选择本版页面。", "MutedLabel")

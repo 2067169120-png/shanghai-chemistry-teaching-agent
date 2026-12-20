@@ -23,11 +23,12 @@ from docx.opc.packuri import PackURI
 from docx.opc.part import Part
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Inches, Pt, RGBColor
+from docx.shared import Pt
 
+from .paper_typesetting import arrange_options, bind_context, native_paragraphs
 from .word_native_text import WordNativeTextReader
 
-WORD_QUESTION_EXPORT_REVISION = "20260909-native-selected-blocks-v1"
+WORD_QUESTION_EXPORT_REVISION = "20261220-a4-exam-v2"
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
@@ -131,6 +132,8 @@ class _Question:
     context: tuple[int, ...]
     points: float
     nested_starts: tuple[int, ...] = ()
+    chapter: str = ""
+    theme_parts: tuple[int, ...] = ()
 
 
 def _prepare(questions: list[dict]) -> list[_Question]:
@@ -172,7 +175,14 @@ def _prepare(questions: list[dict]) -> list[_Question]:
         if (not isinstance(nested, list) or any(type(v) is not int or v not in question for v in nested)
                 or nested != sorted(set(nested))):
             _fail("题组的小题起点已失效，请重新核对选题范围。")
-        result.append(_Question(source, str(item.get("source_name") or "Word 讲义"), question, answer, context, float(points), tuple(nested)))
+        chapter = item.get("chapter")
+        chapter = chapter.strip() if isinstance(chapter, str) else ""
+        parts = item.get("printed_subpart_starts", []) if item.get("selection_unit") == "theme_big_question" else []
+        if (not isinstance(parts, list) or any(type(n) is not int or n not in question for n in parts)
+                or parts != sorted(set(parts))):
+            _fail("主题内印刷小题的范围已变化，请先核对原题。")
+        result.append(_Question(source, str(item.get("source_name") or "Word 讲义"), question, answer,
+                                context, float(points), tuple(nested), chapter, tuple(parts)))
     # A block recognized as an answer for any selected question may never
     # become another selected question's shared context/student content.
     answer_sets: dict[str, set[int]] = {}
@@ -184,46 +194,40 @@ def _prepare(questions: list[dict]) -> list[_Question]:
     return result
 
 
-def _new_document(title: str, teacher: bool):
+def _new_document(title: str, teacher: bool, *, preset=None, subtitle="", metadata="",
+                  subject="逐题选编练习", teacher_note=None, answer_sheet=False):
+    from .paper_export_renderer import _configure_section, _style_document, default_shanghai_theme_preset
+
+    preset = preset or default_shanghai_theme_preset()
     document = Document()
     document.core_properties.author = "沪上化学智研台"
     document.core_properties.title = title
-    document.core_properties.subject = "逐题选编练习"
-    section = document.sections[0]
-    section.page_width, section.page_height = Inches(8.5), Inches(11)
-    section.top_margin = section.bottom_margin = Inches(0.65)
-    section.left_margin = section.right_margin = Inches(0.75)
-    for name, size in (("Normal", 12), ("Title", 20), ("Subtitle", 12), ("Heading 1", 14)):
-        style = document.styles[name]
-        style.font.name = "Times New Roman"
-        style.font.size = Pt(size)
-        style.font.color.rgb = RGBColor(0, 0, 0)
-        style.font.underline = False
-        style.element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), "宋体")
-        style.paragraph_format.space_after = Pt(6)
-    document.styles["Normal"].paragraph_format.line_spacing = 1.15
-    document.styles["Heading 1"].paragraph_format.space_before = Pt(12)
-    title_paragraphs = (
-        document.add_paragraph(title, "Title"),
-        document.add_paragraph("教师参考答案" if teacher else "学生练习", "Subtitle"),
-    )
-    # The bundled python-docx template can contain a blue bottom rule on
-    # Title.  Remove decorations only from our generated heading block; source
-    # question formatting (including colored printed numbers) remains intact.
-    for name in ("Title", "Subtitle", "Title Char", "Subtitle Char"):
-        if name not in document.styles:
-            continue
-        style = document.styles[name]
-        for border in list(style.element.iter(qn("w:pBdr"))) + list(style.element.iter(qn("w:bdr"))):
-            border.getparent().remove(border)
-        style.font.underline = False
-    for paragraph in title_paragraphs:
-        for border in list(paragraph._p.iter(qn("w:pBdr"))) + list(paragraph._p.iter(qn("w:bdr"))):
-            border.getparent().remove(border)
-        for run in paragraph.runs:
-            run.font.underline = False
-    if teacher:
-        document.add_paragraph("各题分值为本次练习设置。原文答案按所选范围附后，供备课和讲评使用。")
+    document.core_properties.subject = subject
+    _style_document(document, preset)
+    _configure_section(document, preset, {"header": {"text_zh": title}},
+                       audience="teacher" if teacher else "student")
+    title_row = document.add_paragraph(title, "Title")
+    title_row.paragraph_format.keep_with_next = True
+    title_row.runs[0].font.underline = False
+    if teacher and answer_sheet:
+        from .paper_typesetting import HEADING, line_height, set_fonts
+        key_title = document.add_paragraph("答案与解析", "Subtitle")
+        for p in (title_row, key_title):
+            set_fonts(p.runs[0], HEADING, 16)
+            p.paragraph_format.space_after = Pt(1)
+            line_height(p.paragraph_format, 21)
+        key_title.paragraph_format.space_after = Pt(8)
+        return document
+    if subtitle:
+        # A short course/term line can use title type. Keep a longer scope
+        # explanation at body size so it cannot crowd the first question.
+        style = "Subtitle" if len(subtitle) <= 30 else "ShChemPaperMeta"
+        document.add_paragraph(subtitle, style)
+    if metadata:
+        document.add_paragraph(metadata, "ShChemPaperMeta")
+    if teacher and teacher_note:
+        note = document.add_paragraph(teacher_note, "ShChemQuiet")
+        note.paragraph_format.keep_with_next = True
     return document
 
 
@@ -468,10 +472,20 @@ class _Writer:
                 # references were rejected above, so avoid duplicate identities.
                 if node.tag in {qn("w:bookmarkStart"), qn("w:bookmarkEnd")}:
                     node.getparent().remove(node)
+            native_paragraphs(
+                self.document, clone,
+                material=not answer and (numbering is None or index == numbering.parent_index),
+                numbered=not answer and numbering is not None and index in numbering.labels,
+                answer=answer,
+            )
             if keep_question:
                 self._keep_question_block(clone, last=offset == len(indices) - 1)
             self.document.element.body.insert(-1, clone)
             appended.append(clone)
+        if keep_question:
+            arrange_options(self.document, appended)
+        elif not answer:
+            bind_context(appended)
         if answer:
             from .desktop_answer_layout import keep_answer_opening
             keep_answer_opening(appended)
@@ -615,7 +629,8 @@ class _Writer:
                 definition.getparent().remove(definition)
 
 
-def export_word_questions(title: str, questions: list[dict], *, show_student_scores: bool = False) -> dict[str, Any]:
+def export_word_questions(title: str, questions: list[dict], *, show_student_scores: bool = False,
+                          answer_sheet: bool = False) -> dict[str, Any]:
     """Return both native DOCX outputs, or fail without returning partial data.
 
     ``points`` means the teacher's allocation for this exercise, not a claim
@@ -623,7 +638,7 @@ def export_word_questions(title: str, questions: list[dict], *, show_student_sco
     """
     if not isinstance(title, str) or not title.strip() or len(title.strip()) > 160:
         _fail("请填写 1 至 160 字的练习名称。")
-    if type(show_student_scores) is not bool:
+    if type(show_student_scores) is not bool or type(answer_sheet) is not bool:
         _fail("题面分值开关无效，请重新选择。")
     items = _prepare(questions)
     from .desktop_paper_numbering import plan_word, word_reference_maps
@@ -633,30 +648,49 @@ def export_word_questions(title: str, questions: list[dict], *, show_student_sco
         plans.append(plan)
         cursor += plan.count
     refs = word_reference_maps(items, plans)
+    from .desktop_answer_booklet import AnswerBooklet, word_headings
+    headings = word_headings([("word_question", it, None) for it in items])
     outputs = {}
     warnings = []
     for role, teacher in (("student", False), ("teacher", True)):
-        document = _new_document(title.strip(), teacher)
+        document = _new_document(
+            title.strip(), teacher, answer_sheet=answer_sheet,
+            teacher_note="各题分值为本次练习设置。原文答案按所选范围附后，供备课和讲评使用。",
+        )
         writer = _Writer(document)
+        booklet = None
+        if teacher and answer_sheet:
+            booklet = AnswerBooklet(document)
         included_context: set[tuple[str, int]] = set()
         for index, item in enumerate(items, 1):
+            name, in_source = headings[index - 1]
+            if booklet is not None:
+                booklet.word(writer, item, plans[index - 1], refs[item.source.digest],
+                             name=name, direct=True)
+                continue
+            if name and not in_source:
+                document.add_paragraph(name, "ShChemThemeHeading")
             context = tuple(n for n in item.context if (item.source.digest, n) not in included_context)
             if context:
-                document.add_paragraph("公共材料", "Heading 1")
                 writer.append(item.source, context)
                 included_context.update((item.source.digest, n) for n in context)
             score = f"  {item.points:g} 分" if teacher or show_student_scores else ""
-            document.add_paragraph(f"练习 {index}{score}", "Heading 1")
+            if score or not answer_sheet:
+                label = document.add_paragraph(f"练习 {index}{score}", "Heading 2")
+                label.runs[0].font.underline = False
             writer.append(item.source, item.question, keep_question=True, numbering=plans[index - 1], references=refs[item.source.digest])
             if teacher:
-                reference = document.add_paragraph(f"来源：{item.source_name}")
+                reference = document.add_paragraph(f"来源：{item.source_name}", "ShChemQuiet")
+                reference.paragraph_format.keep_with_next = True
                 for run in reference.runs:
                     run.font.size = Pt(10)
                 if item.answer:
-                    document.add_paragraph("参考答案", "Heading 1")
+                    document.add_paragraph("参考答案", "Heading 2")
                     writer.append(item.source, item.answer, numbering=plans[index - 1], answer=True, references=refs[item.source.digest])
                 else:
                     document.add_paragraph("当前选定范围未识别到本题答案，请核对原教案与题答边界；这不表示原文没有答案。")
+        if booklet is not None:
+            booklet.finish()
         output = BytesIO()
         document.save(output)
         outputs[role + "_bytes"] = output.getvalue()
