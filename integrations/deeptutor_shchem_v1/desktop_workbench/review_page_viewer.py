@@ -2,9 +2,10 @@
 from __future__ import annotations
 from PySide6.QtCore import Qt, QRectF, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QComboBox, QGraphicsScene, QGraphicsView, QHBoxLayout,
+from PySide6.QtWidgets import (QGraphicsScene, QGraphicsView, QHBoxLayout,
                               QLabel, QPushButton, QVBoxLayout, QWidget)
 from ..desktop_review_evidence import matched_page, value
+from .components import FormComboBox
 
 
 class ReviewPageViewer(QWidget):
@@ -21,12 +22,12 @@ class ReviewPageViewer(QWidget):
         self.loaded_identity = None
         self._active_region = None
         root = QVBoxLayout(self);root.setContentsMargins(0,0,0,0);root.setSpacing(8)
-        self.role = QComboBox();self.role.setAccessibleName('查看材料种类')
+        self.role = FormComboBox();self.role.setAccessibleName('查看材料种类')
         for title, key in (('学生作答', 'student_work_pages'), ('原题与公共材料', 'question_pages'), ('参考答案', 'reference_answer_pages')):
             self.role.addItem(title, key)
-        self.pages = QComboBox();self.pages.setAccessibleName('查看本次材料页面')
+        self.pages = FormComboBox();self.pages.setAccessibleName('查看本次材料页面')
         root.addWidget(self.role);root.addWidget(self.pages)
-        self.location = QComboBox();self.location.setAccessibleName('评分点证据定位')
+        self.location = FormComboBox();self.location.setAccessibleName('评分点证据定位')
         root.addWidget(self.location)
         self.notice = QLabel('请选择待复核题目。');self.notice.setWordWrap(True)
         self.notice.setTextFormat(Qt.TextFormat.PlainText);self.notice.setObjectName('MutedLabel')

@@ -117,6 +117,10 @@ def test_empty_replaces_list_and_buttons_remain_reachable_even_with_long_titles(
         assert all(page.shelves.rect().contains(page.shelves.tabRect(i)) for i in range(3))
         item = page.results.currentItem()
         assert long_name in item.data(Qt.ItemDataRole.AccessibleTextRole)
+        assert long_name in page.selection_hint.accessibleName()
+        assert "末尾" in page.selection_hint.text()
+        assert page.selection_hint.fontMetrics().horizontalAdvance(
+            page.selection_hint.text()) <= page.selection_hint.width()
         assert page.results.visualItemRect(item).width() <= page.results.viewport().width()
         assert page.results.viewport().height() >= page.results.sizeHintForRow(1)
         assert not page.results.horizontalScrollBar().isVisible()
@@ -127,6 +131,7 @@ def test_empty_replaces_list_and_buttons_remain_reachable_even_with_long_titles(
     assert before == win.facade.state_store.path.read_bytes()
     page.results.clearSelection()
     assert not page.open_button.isEnabled()
+    assert long_name not in page.selection_hint.accessibleName()
     assert not any(button.isEnabled() for button in page.management_buttons)
 
 
@@ -190,6 +195,11 @@ def test_refresh_respects_last_selection_and_page_turn_discards_old_target(isola
     assert not page.open_button.isEnabled() and not page.archive_button.isEnabled()
     _wait(page, app)
     assert page._selected_record()["id"] == "prep-0024"
+    page.results.scrollToBottom()
+    settle(app)
+    assert not page.results.viewport().rect().intersects(page.results.visualItemRect(page.results.item(1)))
+    assert "第 27 项" in page.selection_hint.text()
+    assert page._selected_record()["title"] in page.selection_hint.accessibleName()
 
     # The real draft picker and discard prompt must refer to the second-page selection.
     win.preparation_page.materials.setPlainText("合成未保存输入")

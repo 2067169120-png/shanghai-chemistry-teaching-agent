@@ -1,7 +1,6 @@
 """Teacher desk: recent work and the real basket, not a marketing landing page."""
 from __future__ import annotations
 
-from datetime import datetime
 from html import escape
 
 from PySide6.QtCore import Qt, QSignalBlocker, QSize, QTimer, Signal
@@ -10,6 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QBoxLayout, QGridLayout, QHead
     QLabel, QPushButton, QSizePolicy, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget)
 from ..desktop_teacher_desk import desk_snapshot
+from .local_time import local_timestamp
 from .studio_navigation import studio_icon
 from .components import CardFrame, CollapsibleSection, page_scroll, section_title, set_status
 
@@ -29,14 +29,6 @@ def button(text, slot, primary=False):
     value.setAccessibleName(text)
     value.clicked.connect(slot)
     return value
-
-
-def _display_date(value, *, short=False):
-    try:
-        parsed = datetime.fromisoformat(value).astimezone()
-        return parsed.strftime("%m-%d %H:%M" if short else "%Y-%m-%d %H:%M")
-    except (ValueError, OverflowError, OSError):
-        return value.replace("T", " ")
 
 
 class HomePage(QWidget):
@@ -352,7 +344,7 @@ class HomePage(QWidget):
             self.records = result["works"]
             self.table.setRowCount(len(self.records))
             for index, record in enumerate(self.records):
-                values = (record["title"], record["status"], _display_date(record["date"], short=True))
+                values = (record["title"], record["status"], local_timestamp(record["date"], short=True))
                 for column, text in enumerate(values):
                     item = QTableWidgetItem(text)
                     details = (record["title"], "原课题：" + record.get("original_title", record["title"]), record["date"])
@@ -421,7 +413,7 @@ class HomePage(QWidget):
         self.open_button.setVisible(bool(self.records))
         if record is not None:
             self.selection_detail.setText(record["title"] + "\n" + record["status"] +
-                " · 保存 / 更新：" + _display_date(record["date"]))
+                " · 保存 / 更新：" + local_timestamp(record["date"]))
             self.selection_detail.setToolTip("记录原时间：" + record["date"])
         else:
             self.selection_detail.setText("选择作品后可打开；双击或按 Enter 也可继续。" if self.records else

@@ -6,13 +6,14 @@ buttons call the facade. No new student store or automatic model requests.
 from __future__ import annotations
 from copy import deepcopy
 from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QTabBar,
     QTabWidget, QVBoxLayout, QWidget)
 from ..desktop_review_evidence import review_counts, value
-from .components import page_scroll, set_status
+from .components import FormComboBox, page_scroll, set_status
 from .review_page_viewer import ReviewPageViewer
 from .student_page import ReviewItemCard
+from .local_time import local_timestamp
 
 _TEXT_FIELDS=('score_edit','score_reason','teacher_note')
 _CHOICE_FIELDS=('decision','result','primary_error','secondary_error','section')
@@ -74,14 +75,7 @@ class _PageSelectors(_ReviewScroll):
         super().__init__(*choices, viewer.notice)
         for choice in choices:
             choice.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            choice.installEventFilter(self)
         viewer.layout().insertWidget(0, self)
-
-    def eventFilter(self, watched, event):
-        if event.type() == QEvent.Type.Wheel and isinstance(watched, QComboBox) and self.verticalScrollBar().maximum():
-            event.ignore()  # Scrolling the selectors must not change the active page.
-            return True
-        return super().eventFilter(watched, event)
 
 
 def editor_values(editor):
@@ -118,14 +112,14 @@ class StudentReviewDesk(QDialog):
         self.setModal(True)
         root=QVBoxLayout(self);root.setContentsMargins(16,12,16,12);root.setSpacing(10)
         self.header=QLabel('作答与评分');self.header.setObjectName('PageTitle');root.addWidget(self.header)
-        saved_at=str(value(summary,'created_at',''))[:16].replace('T',' ')
+        saved_at=local_timestamp(value(summary,'created_at',''))
         self._short_identity=f'{student_label} · {saved_at}'
         self._full_identity=f'{student_label}　·　作答保存时间 {saved_at}'
         self.identity=QLabel(self._full_identity)
         self.identity.setToolTip(self._full_identity)
         self.identity.setTextFormat(Qt.TextFormat.PlainText);self.identity.setWordWrap(True);root.addWidget(self.identity)
         top=QHBoxLayout()
-        self.question=QComboBox();self.question.setAccessibleName('选择待复核题目');self.question.setMinimumWidth(0)
+        self.question=FormComboBox();self.question.setAccessibleName('选择待复核题目');self.question.setMinimumWidth(0)
         self.question.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Fixed)
         self.question.currentTextChanged.connect(self.question.setToolTip)
         self.previous=QPushButton('上一题');self.next=QPushButton('下一题')
@@ -188,9 +182,13 @@ class StudentReviewDesk(QDialog):
         self.question.blockSignals(False);self.outline.blockSignals(False)
         self._choose()
 
+    def _sections_for(self, key):
+        return self.sections
+
     def _build_editor(self,key):
         item=self._items[key]
-        editor=ReviewItemCard(item,self.sections,diagnosis_available=bool(self.sections))
+        sections = self._sections_for(key)
+        editor=ReviewItemCard(item,sections,diagnosis_available=bool(sections))
         editor.set_compact(True)
         editor.score_reason.setMaxLength(1000);editor.teacher_note.setMaxLength(1000)
         # Do not preset a new diagnosis to "correct / accept".
@@ -348,7 +346,6 @@ class StudentReviewDesk(QDialog):
         self._closed=True;self.viewer.stop();super().closeEvent(event)
 
     def showEvent(self, event):
-        # The student page can request 800 x 700 even in a smaller workbench.
         # Bound only the initial dialog, leaving subsequent resizing to the user.
         if self.isWindow() and self.selectors is None:
             self.selectors = _PageSelectors(self.viewer)

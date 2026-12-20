@@ -1,5 +1,6 @@
 """Actual native batch entry, reference selection and persistent input checks."""
 from __future__ import annotations
+from dataclasses import replace
 from hashlib import sha256
 import json
 import os
@@ -13,8 +14,8 @@ def run_probe(output):
     from PySide6.QtCore import Qt,QTimer,QRect
     from PySide6.QtWidgets import QApplication,QPushButton
     from .desktop_version import DESKTOP_VERSION
+    from .desktop_facade import build_default_facade
     from .desktop_review_fixture import seed_review
-    from .desktop_work_batches import WorkBatchStore
     from .desktop_workbench.app import create_application
     from .desktop_workbench.main_window import TeacherWorkbenchWindow
     from .desktop_workbench.work_batch_desk import WorkBatchDialog,BatchMemberDialog
@@ -54,7 +55,7 @@ def run_probe(output):
                 # The picker is sorted by alias, not by fixture tuple ordering.
                 first=d.desk.summary;first_sid=first.student_id;key=d.desk._current
                 d.desk._editors[key].score_edit.setText('.5')
-                d.desk._editors[key].score_reason.setText('本机暂存：等待核对过程，不是正式得分')
+                d.desk._editors[key].score_reason.setText('合成演示，核对本题分数和作答的对应关系。')
                 d.desk.condition.setCurrentIndex(d.desk.condition.findData('missing_page'))
                 d.desk.condition_note.setText('教师观察：背面资料待补充')
                 d.next.click();settle(lambda:d.desk is not None and d.desk.student_id!=first_sid and d.desk.viewer.loaded_identity is not None)
@@ -114,6 +115,32 @@ def run_probe(output):
                     assert again.desk.review.items[0].latest_teacher_score is None
                     checks['pending_reopened']=True
                 finally:again.close();again.deleteLater()
+                # Reopen the same synthetic state with the normal, unconfigured
+                # reader. A missing section catalog must not block grading.
+                personal_library = facade.paths.state_root / 'library' / 'sh-chem-db'
+                local = build_default_facade(replace(facade.paths, shchem_root=personal_library))
+                offline = WorkBatchDialog(local, win.tasks, win)
+                try:
+                    offline.show()
+                    settle(lambda: not offline._busy and offline.desk is not None)
+                    settle(lambda: offline.desk.viewer.loaded_identity is not None)
+                    assert offline.desk.student_id == first_sid
+                    assert not offline.desk.sections and '诊断' in offline.status.text()
+                    assert offline.desk.score_button.isEnabled() and not offline.desk.diagnosis_button.isEnabled()
+                    assert offline.desk.review.items[0].latest_teacher_score == .5
+                    offline.resize(360, 560)
+                    offline.desk.pane_tabs.setCurrentIndex(1)
+                    settle()
+                    capture(offline, 'work-batch-no-catalog.png')
+                    offline.next.click()
+                    settle(lambda: not offline._busy and offline.desk is not None)
+                    assert offline.desk.student_id == second.student_id
+                    assert offline.desk._editors[offline.desk._current].score_reason.text() == '第二名学生的独立暂存'
+                    checks['score_and_pending_without_catalog'] = True
+                finally:
+                    offline.close()
+                    offline.deleteLater()
+                    local.shutdown()
             except Exception as error:
                 errors.append(type(error).__name__+': '+str(error));capture(d,'work-batch-failure.png')
                 d._closed=True

@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QSplitter, QVBoxLayout)
 from ..desktop_lesson_import import prepare_import, apply_import
+from .local_time import local_timestamp
 
 
 class LessonImportDialog(QDialog):
@@ -100,7 +101,7 @@ class LessonImportDialog(QDialog):
         def done(value):
             rows, warnings = value
             for record in rows:
-                self.sources.addItem(record["title"] + " · " + record["date"][:19].replace("T", " "), record)
+                self.sources.addItem(record["title"] + " · " + local_timestamp(record["date"], seconds=True), record)
             current = getattr(self.editor.page, "_preparation_task_id", None)
             for index in range(self.sources.count()):
                 if self.sources.itemData(index)["id"] == current:

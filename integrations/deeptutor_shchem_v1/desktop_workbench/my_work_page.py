@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from ..desktop_work_organization import WorkOrganizationError, validate_title
 from .components import CardFrame, section_title, set_status
+from .local_time import local_timestamp
 from .studio_navigation import studio_icon
 from .studio_templates import bind_search, text_label
 
@@ -222,6 +223,7 @@ class MyWorkPage(QWidget):
         # Only the results scroll. Paging and actions stay in reach on short windows.
         self.footer = QWidget()
         self.footer.setObjectName("WorkActionBar")
+        self.footer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.foot = QVBoxLayout(self.footer)
         self.paging = QWidget()
         paging = QHBoxLayout(self.paging)
@@ -235,6 +237,8 @@ class MyWorkPage(QWidget):
         paging.addWidget(self.next)
         self.foot.addWidget(self.paging)
         self.selection_hint = text_label("", "DeskSelection")
+        self.selection_hint.setWordWrap(False)
+        self.selection_hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.foot.addWidget(self.selection_hint)
 
         self.actions = QBoxLayout(QBoxLayout.Direction.LeftToRight)
@@ -410,7 +414,7 @@ class MyWorkPage(QWidget):
         for index, record in enumerate(self.records):
             item = self.results.item(index)
             original = record.get("original_title", record["title"])
-            date = record["date"].replace("T", " ")[:16]
+            date = local_timestamp(record["date"])
             status = record["status"]
             name = record["title"]
             source = f"\n原课题：{original}" if original != name else ""
@@ -573,7 +577,22 @@ class MyWorkPage(QWidget):
             hint = record["organization_note"]
         else:
             hint = "Enter 打开 · F2 重命名" if self._compact else "选中后按 Enter 或双击打开，F2 重命名。归档保留原文件。"
-        self.selection_hint.setText(hint)
+        # The selected row can scroll out of sight while the actions remain
+        # pinned. Identify the actual selection, even when keyboard focus moved.
+        summary = hint
+        if ready:
+            row = self.results.row(self.results.selectedItems()[0]) + self._offset + 1
+            prefix = f"已选第 {row} 项" if record.get("manageable", False) else "任务尚未结束"
+            summary = f"{prefix} · {record['title']}"
+        margins = self.foot.contentsMargins()
+        available = self.width() - margins.left() - margins.right()
+        self.selection_hint.setText(self.selection_hint.fontMetrics().elidedText(
+            summary, Qt.TextElideMode.ElideMiddle, max(0, available)
+        ))
+        self.selection_hint.setAccessibleName(summary)
+        self.selection_hint.setAccessibleDescription(hint)
+        tooltip = (escape(summary) + "<br>" if ready else "") + escape(hint)
+        self.selection_hint.setToolTip("<qt>" + tooltip + "</qt>")
         self.selection_hint.setVisible(has_rows)
 
     def _ask_title(self, record):
@@ -681,8 +700,9 @@ class MyWorkPage(QWidget):
         spacing = 5 if self._compact or event.size().height() < 550 else 10
         self.body.setContentsMargins(margin, spacing + 2, margin, spacing)
         self.body.setSpacing(spacing)
-        self.foot.setContentsMargins(margin, 6, margin, 8)
-        self.foot.setSpacing(5)
+        self.foot.setContentsMargins(margin, 4 if self._compact else 6, margin, 6 if self._compact else 8)
+        self.foot.setSpacing(4 if self._compact else 5)
+        self.actions.setSpacing(4 if self._compact else 6)
         self.search_row.setDirection(QBoxLayout.Direction.TopToBottom if width < 540 else QBoxLayout.Direction.LeftToRight)
         self.search_row.setSpacing(spacing)
         self.actions.setDirection(QBoxLayout.Direction.TopToBottom if width < 610 else QBoxLayout.Direction.LeftToRight)

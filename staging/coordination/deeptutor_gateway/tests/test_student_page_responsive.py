@@ -89,6 +89,13 @@ def _rect(widget, parent):
     return QRect(widget.mapTo(parent, QPoint()), widget.size())
 
 
+def _wheel_down(field):
+    window = field.window()
+    point = field.mapTo(window, field.rect().center())
+    handle = window.windowHandle()
+    QTest.wheelEvent(handle, point * handle.devicePixelRatio(), QPoint(0, -120))
+
+
 def _inside(parent, *controls):
     boxes = []
     for control in controls:
@@ -144,7 +151,8 @@ def test_consent_fits_and_creation_captures_only_confirmed_values(workbench, app
     settle(app)
     try:
         assert dialog.width() <= win.width() and dialog.height() <= win.height()
-        _inside(dialog, dialog.grade, dialog.retention_days, dialog.consent, *dialog.findChildren(QPushButton))
+        _inside(dialog, dialog.scroll, *dialog.findChildren(QPushButton))
+        _inside(dialog.scroll.viewport(), dialog.grade, dialog.retention_days, dialog.consent)
         assert dialog.consent.width() >= dialog.consent.sizeHint().width()
         assert not dialog.create_button.isEnabled()
         dialog.consent.click()
@@ -170,6 +178,46 @@ def test_consent_fits_and_creation_captures_only_confirmed_values(workbench, app
     assert profile in win.facade.student_profiles()
 
 
+def test_short_consent_form_scrolls_instead_of_compressing_controls(workbench, app):
+    _, page = workbench
+    dialog = NewStudentDialog(page)
+    try:
+        dialog.resize(320, 320)
+        dialog.show()
+        settle(app)
+        assert dialog.size().toTuple() == (320, 320)
+        assert dialog.scroll.verticalScrollBar().maximum() > 0
+        assert not dialog.scroll.horizontalScrollBar().maximum()
+        bar = dialog.scroll.verticalScrollBar()
+        for field in (dialog.grade, dialog.retention_days):
+            field.setFocus()
+            bar.setValue(0)
+            settle(app)
+            _inside(dialog.scroll.viewport(), field)
+            _wheel_down(field)
+            settle(app)
+            assert dialog.grade.currentIndex() == 0 and dialog.retention_days.value() == 180
+            assert bar.value() > 0
+        QTest.keyClick(dialog.retention_days, Qt.Key.Key_Up)
+        assert dialog.retention_days.value() == 181
+        QTest.keyClick(dialog.retention_days, Qt.Key.Key_Tab)
+        settle(app)
+        assert dialog.consent.hasFocus()
+        _inside(dialog.scroll.viewport(), dialog.consent)
+        for field in (dialog.grade, dialog.retention_days, dialog.consent):
+            dialog.scroll.ensureWidgetVisible(field, 0, 4)
+            settle(app)
+            _inside(dialog.scroll.viewport(), field)
+            _inside(dialog, dialog.scroll, *dialog.findChildren(QPushButton))
+        assert dialog.consent.width() >= dialog.consent.sizeHint().width()
+        assert not dialog.create_button.isEnabled() and not dialog.consent.isChecked()
+        dialog.consent.click()
+        assert dialog.create_button.isEnabled()
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+
+
 def test_wheel_scroll_and_local_submission_keep_selected_owner(workbench, app, tmp_path, monkeypatch):
     win, page = workbench
     combo = page.student_combo
@@ -179,7 +227,7 @@ def test_wheel_scroll_and_local_submission_keep_selected_owner(workbench, app, t
     settle(app)
     combo.setFocus()
     before_scroll = page.scroll.verticalScrollBar().value()
-    QTest.wheelEvent(win.windowHandle(), combo.mapTo(win, combo.rect().center()), QPoint(0, -120))
+    _wheel_down(combo)
     settle(app)
     assert page._selected_student() == owner
     assert [panel.paths() for panel in page.file_panels.values()] == paths
@@ -212,6 +260,13 @@ def test_wheel_scroll_and_local_submission_keep_selected_owner(workbench, app, t
     _inside(page.scroll.viewport(), page.match_editors[0].question_combo)
     editor = page.match_editors[0]
     binding = editor.edit_payload()
+    page.scroll.ensureWidgetVisible(editor.maximum_score)
+    editor.maximum_score.setFocus()
+    settle(app)
+    _inside(page.scroll.viewport(), editor.maximum_score)
+    _wheel_down(editor.maximum_score)
+    settle(app)
+    assert editor.edit_payload() == binding
     for size in ((720, 620), (1024, 720), (1440, 900), (360, 560)):
         win.resize(*size)
         settle(app)
@@ -231,7 +286,8 @@ def test_wheel_scroll_and_local_submission_keep_selected_owner(workbench, app, t
         _inside(page.scroll.viewport(), control)
     page.new_submission_button.click()
     settle(app)
-    assert page.student_combo.isEnabled() and page._current_summary is None
+    assert page.student_combo.isEnabled() and page.student_combo.hasFocus()
+    assert page._current_summary is None
     _inside(page.scroll.viewport(), page.student_combo)
 
 
@@ -425,7 +481,8 @@ def test_real_destinations_preserve_active_review_and_separate_viewer_controls(a
                 viewer = desk.viewer
                 controls = viewer.findChildren(QPushButton)
                 seen.append((type(dialog).__name__, desk.student_id, desk.submission_id,
-                             _rect(viewer.view, dialog), [_rect(button, dialog) for button in controls]))
+                             _rect(viewer.view, dialog), [_rect(button, dialog) for button in controls],
+                             dialog.size(), desk.pane_tabs.isVisible()))
             else:
                 seen.append((type(dialog).__name__, dialog.size()))
         finally:
@@ -472,7 +529,8 @@ def test_real_destinations_preserve_active_review_and_separate_viewer_controls(a
         _inside(page.scroll.viewport(), editor.score_reason)
         batch = open_dialog(page.work_batch_button)
         assert batch[:3] == ("WorkBatchDialog", submissions[0].student_id, submissions[0].submission_id)
-        for _name, _student, _task, image, controls in (review, batch):
+        for _name, _student, _task, image, controls, size, paged in (review, batch):
+            assert size.width() <= win.width() and size.height() <= win.height() and paged
             assert controls and all(not image.intersects(button) for button in controls)
         exam = open_dialog(page.exam_analysis_button)
         assert exam[0] == "ExamDashboard" and exam[1].width() <= win.width()

@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, Q
 from ..desktop_exam_data import ExamError, digest
 from ..desktop_student_roster import new_roster, new_member, STATUS_LABELS, exam_status
 from ..desktop_student_roster_identity_actions import undoable_identity_actions
+from .local_time import local_timestamp
 
 
 def field(value, name, default=None):
@@ -168,7 +169,9 @@ class ExamRosterBindingDialog(QDialog):
         if not member or not member['profile_student_id']:return
         try:
             for value in self.d.facade.student_submissions(student_id=member['profile_student_id'],limit=100):
-                sid=field(value,'submission_id');self.submission.addItem(f"{field(value,'created_at','')} · {sid[:8]}",sid)
+                sid = field(value, 'submission_id')
+                created = local_timestamp(field(value, 'created_at', ''), seconds=True)
+                self.submission.addItem(f"{created} · {sid[:8]}", sid)
             row=next((r for r in self.d.exam['students'] if r['id']==self.row.currentData()),{})
             binding=row.get('identity_binding') or {}
             if binding.get('member_id')==member['id']:

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime
 
 from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtWidgets import (
@@ -19,6 +18,7 @@ from ..desktop_editor_recovery import (
     PreparationRecoveryStore,
     validate_editor_payload,
 )
+from .local_time import local_timestamp
 
 
 def apply_editor_payload(page, payload):
@@ -98,10 +98,7 @@ class PreparationRecoveryController(QObject):
 
     @staticmethod
     def _stamp(value):
-        try:
-            return datetime.fromisoformat(value).astimezone().strftime("%m-%d %H:%M:%S")
-        except (ValueError, OSError, OverflowError):
-            return "保存时间待核对"
+        return local_timestamp(value, short=True, seconds=True) or "保存时间待核对"
 
     def _snapshot(self):
         payload = self.page._payload()  # GUI thread only

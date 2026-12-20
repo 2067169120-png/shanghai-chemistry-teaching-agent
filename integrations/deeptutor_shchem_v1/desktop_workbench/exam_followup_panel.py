@@ -2,14 +2,14 @@
 from __future__ import annotations
 from copy import deepcopy
 from datetime import date, timedelta
-from pathlib import Path
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QGridLayout, QLabel, QPushButton,
     QComboBox, QPlainTextEdit, QDialog, QListWidget, QListWidgetItem, QLineEdit,
     QDialogButtonBox, QDateEdit, QDoubleSpinBox, QFormLayout, QInputDialog)
 from ..desktop_exam_data import ExamError, digest
+from .local_time import local_timestamp
 from ..desktop_exam_followup import (create_followup, practice_request,
-    record_attempt, task_summary, followup_text)
+    record_attempt, followup_text)
 from ..desktop_exam_practice import (freeze_selection, selection_items, paper_session,
     request_revision, revise_selection, append_export)
 
@@ -356,7 +356,7 @@ class _ExamFollowupPanelBase(QWidget):
                 for work in self.d.facade.student_submissions(student_id=owner,limit=100):
                     identity=work.get('submission_id') if isinstance(work,dict) else work.submission_id
                     created=work.get('created_at','') if isinstance(work,dict) else work.created_at
-                    submission.addItem(f'{created} · {identity[:8]}',identity)
+                    submission.addItem(f'{local_timestamp(created, seconds=True)} · {identity[:8]}',identity)
             except Exception:pass
         student.currentIndexChanged.connect(refresh_submissions);refresh_submissions()
         when=QDateEdit();when.setCalendarPopup(True);when.setDisplayFormat('yyyy-MM-dd');when.setDate(QDate.currentDate())

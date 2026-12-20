@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLineEdit,
     QVBoxLayout, QWidget)
 
 from .components import page_scroll
+from .local_time import local_timestamp
 from .explorer_reader import PersonalQuestionReader, SourceImage, text_label
 from .library_detail import LibraryDetailDialog
 from .word_question_filter_panel import _Flow
@@ -717,7 +718,8 @@ class QuestionReplacementVersionsDialog(QDialog):
             for number, version in enumerate(result.get("versions", []), 1):
                 goal = version.get("goal", {})
                 goal_text = goal.get("text", "") if isinstance(goal, Mapping) else str(goal)
-                row = QListWidgetItem(f"{number}　{version.get('title') or '保存来源版本'} · {version.get('created_at', '')}\n{version.get('action') or '完整来源版本'} · {goal_text}")
+                created = local_timestamp(version.get('created_at', ''), seconds=True)
+                row = QListWidgetItem(f"{number}　{version.get('title') or '保存来源版本'} · {created}\n{version.get('action') or '完整来源版本'} · {goal_text}")
                 row.setData(Qt.ItemDataRole.UserRole, version["version_id"])
                 self.versions.addItem(row)
             self.status.setText(str(result.get("history_notice") or "选择版本并明确确认后恢复。") if self.versions.count() else "尚无替题来源版本；当前卷保持原样。")

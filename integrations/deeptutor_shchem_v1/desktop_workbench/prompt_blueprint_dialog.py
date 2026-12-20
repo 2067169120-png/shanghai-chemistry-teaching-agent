@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from threading import Event
 from typing import Any
 
@@ -26,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..desktop_theme_structure_reference import REFERENCE_KEY, REFERENCE_LABEL
+from .local_time import local_timestamp
 
 
 class PromptBlueprintDialog(QDialog):
@@ -299,12 +299,7 @@ class PromptBlueprintDialog(QDialog):
         self.history.addItem('最近的命题方案')
         for item in self._history:
             stamp = item.get("result", {}).get("created_at", "")
-            try:
-                label = (
-                    datetime.fromisoformat(stamp).astimezone().strftime("%m-%d %H:%M")
-                )
-            except (TypeError, ValueError):
-                label = "时间未知"
+            label = local_timestamp(stamp, short=True) or "时间未知"
             self.history.addItem(f"{item['preview']['title']} · {label}")
         self.history.blockSignals(False)
 

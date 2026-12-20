@@ -45,6 +45,7 @@ from .preparation_egress_dialog import (
 from .preparation_images_widget import PreparationImagesWidget
 from .student_page import StudentPage
 from .tasks import DesktopTaskBridge
+from .local_time import local_timestamp
 
 
 def _stacked_field(label_text: str, editor: QWidget) -> QWidget:
@@ -1881,7 +1882,7 @@ class PreparationPage(QWidget):
             row_layout.setSpacing(8)
             title = str(self._field(summary, "title_zh", "未命名备课"))
             status = self._status_zh(str(self._field(summary, "status", "")))
-            created = str(self._field(summary, "created_at", "")).replace("T", " ")[:16]
+            created = local_timestamp(self._field(summary, "created_at", ""))
             detail = QLabel(f"{title}\n{status}" + (f" · {created}" if created else ""))
             detail.setWordWrap(True)
             detail.setMinimumWidth(0)

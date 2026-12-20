@@ -1,18 +1,12 @@
 """Paged, read-only course search before selecting a saved teaching picture."""
 from copy import deepcopy
-from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QVBoxLayout)
 from ..desktop_saved_preparation_images import saved_preparation_image_page
+from .local_time import local_timestamp
 from .tasks import DesktopTaskBridge
-
-
-def _saved_time(row):
-    value = row.get('created_at', '')
-    try: return datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone().strftime('%Y-%m-%d %H:%M:%S')
-    except (ValueError, AttributeError): return str(value)
 
 
 class SavedImageCoursePicker(QDialog):
@@ -83,7 +77,8 @@ class SavedImageCoursePicker(QDialog):
             if self.offset and self.offset >= self.total:
                 self.offset = max(0, ((self.total-1)//self.PAGE_SIZE)*self.PAGE_SIZE); self.refresh(); return
             for row in page['items']:
-                item = QListWidgetItem(row['title']+'\n'+_saved_time(row)+f" · {row['image_count']}图")
+                stamp = local_timestamp(row.get('created_at'), seconds=True)
+                item = QListWidgetItem(row['title']+'\n'+stamp+f" · {row['image_count']}图")
                 item.setData(Qt.ItemDataRole.UserRole, row); item.setToolTip(row['title'])
                 self.list.addItem(item)
             first = min(self.offset+1, self.total); last = min(self.offset+self.PAGE_SIZE, self.total)
@@ -99,7 +94,7 @@ class SavedImageCoursePicker(QDialog):
     def show_row(self, item, *_):
         if item is None: self.detail.clear(); self.confirm_button.setEnabled(False); return
         row = item.data(Qt.ItemDataRole.UserRole)
-        lines = [row['title'], '保存时间：'+_saved_time(row)]
+        lines = [row['title'], '保存时间：'+local_timestamp(row.get('created_at'), seconds=True)]
         if row.get('original_title') and row['original_title'] != row['title']:
             lines.append('原课题：'+row['original_title'])
         lines.append(f"图片：{row['image_count']}张")

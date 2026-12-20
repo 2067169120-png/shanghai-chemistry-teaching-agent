@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, Qt, qVersion
+from PySide6.QtCore import QRect, Qt, qVersion
 from PySide6.QtWidgets import QDialog, QVBoxLayout
 from docx import Document
 from integrations.deeptutor_shchem_v1.desktop_workbench.app import create_application
@@ -54,6 +54,7 @@ def geometry(workspace, window):
 
 
 def main():
+    os.environ.setdefault("QT_SCALE_FACTOR", "2")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--ui-only", action="store_true", help="复核界面时保留原Office成品，不重复转换。")

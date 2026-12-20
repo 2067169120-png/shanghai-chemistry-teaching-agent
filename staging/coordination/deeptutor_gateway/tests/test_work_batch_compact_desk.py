@@ -32,7 +32,7 @@ def batch(case):
     host.show()
     tasks = DesktopTaskBridge()
     dialog = WorkBatchDialog(facade, tasks, host)
-    # The student page requests a larger starting size even on a small host.
+    # Simulate restoring a large dialog on a smaller host.
     dialog.resize(800, 744)
     dialog.show()
     try:
@@ -65,6 +65,32 @@ def _inside(parent, *widgets):
 def _press(widget, key):
     widget.setFocus()
     QTest.keyClick(widget, key)
+
+
+def test_wheel_over_batch_choices_keeps_the_same_answer_and_draft(batch):
+    d, app, _ = batch
+    d.resize(360, 480)
+    desk = d.desk
+    key, identity = desk._current, desk.viewer.loaded_identity
+    desk._editors[key].score_reason.setText("保留当前作答的评分理由")
+    handle = d.windowHandle()
+    for index, choices in ((0, (d.student, desk.question, desk.viewer.role)), (2, (desk.condition,))):
+        desk.pane_tabs.setCurrentIndex(index)
+        settle(app)
+        for choice in choices:
+            choice.setFocus()
+            settle(app)
+            _inside(d, choice)
+            before = choice.currentIndex()
+            assert choice.count() > 1
+            point = choice.mapTo(d, choice.rect().center())
+            step = -120 if before < choice.count() - 1 else 120
+            QTest.wheelEvent(handle, point * handle.devicePixelRatio(), QPoint(0, step))
+            settle(app)
+            assert choice.currentIndex() == before
+            assert d.desk is desk and desk._current == key and desk.viewer.loaded_identity == identity
+    assert desk._editors[key].score_reason.text() == "保留当前作答的评分理由"
+    assert not desk._write_count
 
 
 def test_batch_layout_keeps_canvas_and_actions_reachable(batch):

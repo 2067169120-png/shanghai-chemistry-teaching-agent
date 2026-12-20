@@ -1,7 +1,5 @@
 """Choose a saved offline preparation brief and inspect it before loading."""
 
-from datetime import datetime
-
 from PySide6.QtCore import QTimer, Qt
 
 from PySide6.QtWidgets import (
@@ -17,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..desktop_preparation_drafts import PreparationDraftError
+from .local_time import local_timestamp
 
 
 class PreparationDraftDialog(QDialog):
@@ -97,10 +96,7 @@ class PreparationDraftDialog(QDialog):
 
     @staticmethod
     def _label(option):
-        try:
-            stamp = datetime.fromisoformat(option["created_at"].replace("Z", "+00:00")).astimezone().strftime("%m-%d %H:%M:%S")
-        except ValueError:
-            stamp = "保存时间待核对"
+        stamp = local_timestamp(option.get("created_at"), short=True, seconds=True) or "保存时间待核对"
         return stamp + " · " + option["title"][:100]
 
     def _populate(self, result, epoch=None):

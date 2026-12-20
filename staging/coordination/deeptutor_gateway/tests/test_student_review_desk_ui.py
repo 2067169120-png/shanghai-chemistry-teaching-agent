@@ -28,6 +28,9 @@ def desk(case,monkeypatch):
 
 def test_original_image_and_grading_share_the_window_with_empty_teacher_score(desk):
     d,app,case=desk;e=d._editors[d._current]
+    # This test covers the two-pane layout, even on a high-DPI virtual screen.
+    d.resize(800, 700)
+    settle(app)
     assert d.viewer.view.isVisible() and e.score_edit.isVisible()
     assert not e.score_edit.text() and e.decision.currentData()=='pending'
     assert e.result.currentData()=='not_scored'

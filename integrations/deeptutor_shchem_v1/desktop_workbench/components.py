@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -42,6 +43,13 @@ VISUAL_IMPORT_SOURCE_SUFFIXES = {
     ".pdf",
     ".docx",
 }
+
+
+class FormComboBox(QComboBox):
+    """Leave scrolling to the form. Keyboard input and the open list still work."""
+
+    def wheelEvent(self, event):
+        event.ignore()
 
 
 def page_scroll(content: QWidget) -> QScrollArea:

@@ -34,6 +34,42 @@ def check_empty_library(window, settle, capture):
     return {"lanes": lanes, "import_available": True, "empty_counts_known": True}
 
 
+def _check_student_consent(window, settle, capture):
+    from PySide6.QtCore import QRect
+    from .desktop_workbench.student_page import NewStudentDialog
+
+    window.navigate("student")
+    page = window.student_page
+    settle(lambda: not page._context_task_id)
+    before = window.facade.student_profiles()
+    dialog = NewStudentDialog(page)
+    try:
+        dialog.resize(360, 360)
+        dialog.show()
+        settle()
+        viewport = dialog.scroll.viewport()
+        for field in (dialog.grade, dialog.retention_days, dialog.consent):
+            rect = QRect(field.mapTo(viewport, field.rect().topLeft()), field.size())
+            assert viewport.rect().contains(rect) and field.height() >= field.minimumSizeHint().height()
+        assert not dialog.create_button.isEnabled() and not dialog.consent.isChecked()
+        capture(dialog, "desk-student-consent.png")
+        dialog.resize(320, 320)
+        settle()
+        assert dialog.scroll.verticalScrollBar().maximum() > 0
+        dialog.scroll.ensureWidgetVisible(dialog.consent, 0, 4)
+        settle()
+        box = QRect(dialog.consent.mapTo(viewport, dialog.consent.rect().topLeft()), dialog.consent.size())
+        assert viewport.rect().contains(box)
+        assert dialog.create_button.mapTo(dialog, dialog.create_button.rect().topLeft()).y() > dialog.scroll.geometry().bottom()
+        dialog.consent.click()
+        assert dialog.create_button.isEnabled()
+    finally:
+        dialog.reject()
+        dialog.deleteLater()
+    settle()
+    assert window.facade.student_profiles() == before
+
+
 def _workbench_checks(window, settle, capture):
     """Exercise the actual installed index and controls without a teacher profile."""
     basket = window.facade.basket()
@@ -91,18 +127,20 @@ def _workbench_checks(window, settle, capture):
     capture(window, "desk-paused-timer.png")
     timer.face.reset.click()
     assert timer.display.text() == "03:00" and not timer.paused
+    _check_student_consent(window, settle, capture)
     window.resize(1360, 900)
     settle()
     assert form == window.preparation_page._payload()
     assert basket == window.facade.basket()
     return {"textbook_entries": entries, "textbook_books": len(panel.index.books),
             "home_search": True, "page_history": True, "compact_timer": True,
-            "basket_and_editor_unchanged": True}
+            "compact_student_consent_cancelled": True, "basket_and_editor_unchanged": True}
 
 
 def exercise(window, settle, capture, output):
+    from datetime import datetime
     from docx import Document
-    from PySide6.QtCore import QPoint
+    from PySide6.QtCore import QPoint, Qt
     from .desktop_workbench.main_window import ALL_ROUTES
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -134,6 +172,9 @@ def exercise(window, settle, capture, output):
     assert len(home.records) == 5 and home.basket_count.text() == "已选 2 项"
     assert not home.diagnostics.toggle.isChecked()
     home.table.selectRow(0)
+    recent = home.records[0]
+    local_time = datetime.fromisoformat(recent["date"]).astimezone().strftime("%Y-%m-%d %H:%M")
+    assert local_time in home.selection_detail.text()
     capture(window, "home-current.png")
     home.resume_button.click()
     assert prep._payload() == before and window.stack.currentWidget() is prep
@@ -145,12 +186,21 @@ def exercise(window, settle, capture, output):
     page = window.my_work_page
     page.query.clear(); page.shelves.setCurrentIndex(0); page.refresh()
     settle(lambda: not page._loading)
-    page.results.setCurrentRow(0); page.results.scrollToBottom(); settle()
+    match = next(i for i, row in enumerate(page.records)
+                 if (row["kind"], row["id"]) == (recent["kind"], recent["id"]))
+    assert page.records[match]["date"] == recent["date"]
+    assert local_time in page.results.item(match).data(Qt.ItemDataRole.AccessibleTextRole)
+    page.results.setCurrentRow(match)
+    page.results.scrollToBottom()
+    settle()
+    assert page._selected_record()["id"] == recent["id"]
+    assert recent["title"] in page.selection_hint.text() and page.selection_hint.isVisible()
     for control in (page.open_button, page.rename_button, page.archive_button, page.backup_button):
         point = control.mapTo(page, QPoint(0, 0))
         assert control.isVisible() and 0 <= point.y() and point.y() + control.height() <= page.height()
     assert window.size().width() == 800 and window.size().height() == 700
     capture(window, "works-pinned-actions.png")
+    page.results.scrollToItem(page.results.item(match))
     window.resize(1360, 900); settle()
     # These are real page views, not evidence every underlying business is complete.
     for route in ALL_ROUTES:
@@ -160,6 +210,8 @@ def exercise(window, settle, capture, output):
         else: settle()
         capture(window, "desk-page-" + route + ".png")
     return {**_workbench_checks(window, settle, capture),
+            "same_local_time_on_home_and_shelf": True,
+            "pinned_work_title": True,
             "recent_current_five": True, "real_word_basket": True,
             "resume_preserved_editor": True, "home_did_not_write_state": True,
             "collapsed_diagnostics": True, "actions_visible_800x700": True,

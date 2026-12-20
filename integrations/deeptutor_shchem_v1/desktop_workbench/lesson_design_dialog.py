@@ -1,21 +1,20 @@
 """Native teacher-owned lesson nodes; reuse the preparation form and recovery."""
 from __future__ import annotations
 from copy import deepcopy
-import json
 from uuid import uuid4
-from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QSplitter,
+    QPlainTextEdit, QPushButton, QSpinBox, QSplitter,
     QTabWidget, QVBoxLayout, QWidget)
 from ..desktop_lesson_design import (KINDS, DesignHistory, bind_material,
     content_fingerprint, coverage, new_design, new_node, update_goal, update_node)
 from ..desktop_lesson_output import (FILES, actual_ppt_preview, actual_word_preview,
     checked_file, export_design, copy_output_bundle, copy_primary_bundle, primary_output_names)
 from .components import page_scroll
+from .local_time import local_timestamp
 from .actual_ppt_preview_dialog import ActualPptPreview
 from .lesson_node_preview import LessonNodePreview
 from .lesson_composition_panel import LessonCompositionPanel
@@ -572,7 +571,7 @@ class LessonDesignDialog(QDialog):
         self.outputs.clear()
         for out in reversed(self.history.value["exports"]):
             count = len(out["files"])
-            self.outputs.addItem(out["created_at"][:19].replace("T", " ") + f" · {count} 份成品", out["id"])
+            self.outputs.addItem(local_timestamp(out["created_at"], seconds=True) + f" · {count} 份成品", out["id"])
         if chosen:
             self.outputs.setCurrentIndex(max(0, self.outputs.findData(chosen)))
         self.preview.setEnabled(not self.busy and self.outputs.count() > 0)

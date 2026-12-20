@@ -27,7 +27,7 @@ def desk(case, monkeypatch):
     host.show()
     dialog = StudentReviewDesk(facade, tasks, summary, review, facade.student_curriculum_sections(),
                                student_label=students[0].label_zh, parent=host)
-    dialog.resize(800, 700)  # StudentPage's initial request, even on a small host.
+    dialog.resize(800, 700)  # Simulate restoring a large window on a small host.
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
     calls = transport.calls
     try:

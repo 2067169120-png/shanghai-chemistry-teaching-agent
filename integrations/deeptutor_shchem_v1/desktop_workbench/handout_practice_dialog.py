@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .handout_candidate_dialog import combo, label
+from .local_time import local_timestamp
 
 
 class PracticeList(QListWidget):
@@ -216,7 +217,7 @@ class HandoutPracticeDialog(QDialog):
         self.history.clear()
         for record in self._history:
             self.history.addItem(
-                f"{record['title']} · {len(record['items'])} 题 · {record['created_at'][:19].replace('T', ' ')} UTC",
+                f"{record['title']} · {len(record['items'])} 题 · {local_timestamp(record['created_at'], seconds=True)}",
                 record["export_id"],
             )
         if not self._history:

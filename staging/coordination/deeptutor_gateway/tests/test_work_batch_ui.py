@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication,QMessageBox
 from test_student_review_desk_core import case
 from test_desktop_studio_ui import settle
 from test_work_batches import references,review
+from integrations.deeptutor_shchem_v1.desktop_facade import DesktopFacadeError
 from integrations.deeptutor_shchem_v1.desktop_work_batches import WorkBatchStore
 from integrations.deeptutor_shchem_v1.desktop_workbench.work_batch_desk import WorkBatchDialog,BatchMemberDialog
 from integrations.deeptutor_shchem_v1.desktop_workbench.tasks import DesktopTaskBridge
@@ -110,6 +111,100 @@ def test_loading_failure_clears_previous_student_image(batch,monkeypatch):
     d.next.click();settle(app,lambda:not d._busy)
     assert d.desk is None and d.placeholder.isVisible()
     assert '上一名' in d.placeholder.text()
+
+
+@pytest.mark.parametrize('code', ['curriculum_catalog_unavailable', 'curriculum_catalog_invalid', 'different_section'])
+def test_batch_scoring_without_catalog_keeps_pending_diagnosis_until_reopen(batch, monkeypatch, code):
+    dialog, app, (facade, _, submissions, transport, _) = batch
+    summary = submissions[1]
+    pending_review = review(facade, summary)
+    key = pending_review.items[0].match_id
+    original = {
+        'decision': 'edit', 'result': 'incorrect', 'primary_error': 'concept',
+        'section': facade.student_curriculum_sections()[0].section_key, 'teacher_note': '只属于第二份的暂存诊断',
+    }
+    dialog.store.save_pending(summary, pending_review, {key: dict(original, score_reason='先核对分值')},
+                              expected_revision=None)
+    calls = transport.calls
+
+    def unavailable():
+        if code == 'different_section':
+            return ({'section_key': 'other', 'display_label_zh': '合成的其他章节'},)
+        raise DesktopFacadeError(code, '章节未就绪。')
+
+    with monkeypatch.context() as offline:
+        offline.setattr(facade, 'student_curriculum_sections', unavailable)
+        dialog.next.click()
+        settle(app, lambda: not dialog._busy)
+        desk = dialog.desk
+        assert desk is not None and desk.submission_id == summary.submission_id
+        settle(app, lambda: desk.viewer.loaded_identity is not None)
+        assert '诊断' in dialog.status.text()
+        assert desk.viewer.loaded_identity[1] == summary.matches[0].student_work_page_sha256
+        editor = desk._editors[key]
+        assert editor.score_reason.text() == '先核对分值'
+        assert not editor.teacher_note.isEnabled() and not editor.section.isEnabled()
+        assert not desk.diagnosis_button.isEnabled() and desk.score_button.isEnabled()
+        editor.score_edit.setText('0.5')
+        desk.score_button.click()
+        settle(app, lambda: not desk._busy)
+        assert review(facade, summary).items[0].latest_teacher_score == 0.5
+        assert not desk.diagnosis_button.isEnabled()
+        assert dialog.store.load_pending(summary)['changes'] == {key: original}
+        dialog.previous.click()
+        settle(app, lambda: not dialog._busy)
+        assert dialog.desk.student_id == submissions[0].student_id
+        assert not dialog.store.load_pending(submissions[0]).get('changes')
+    dialog.next.click()
+    settle(app, lambda: not dialog._busy)
+    editor = dialog.desk._editors[key]
+    assert editor.section.currentData() == original['section']
+    assert editor.teacher_note.text() == original['teacher_note']
+    assert editor.primary_error.currentData() == 'concept' and dialog.desk.diagnosis_button.isEnabled()
+    assert transport.calls == calls
+
+
+def test_changed_source_can_be_left_without_erasing_prior_draft(batch, monkeypatch):
+    dialog, app, (facade, _, submissions, _, _) = batch
+    summary = submissions[1]
+    previous = review(facade, summary)
+    key = previous.items[0].match_id
+    saved = dialog.store.save_pending(summary, previous, {key: {'score_reason': '旧题的暂存'}},
+                                      expected_revision=None)
+    original = dialog.store.load_pending
+
+    def stale(sub):
+        return dict(original(sub), source_changed=sub.submission_id == summary.submission_id)
+
+    monkeypatch.setattr(dialog.store, 'load_pending', stale)
+    dialog.next.click()
+    settle(app, lambda: not dialog._busy)
+    desk = dialog.desk
+    assert desk._pending_blocked and '未载入' in dialog.status.text()
+    editor = desk._editors[key]
+    assert not editor.score_reason.text()
+    editor.score_reason.setText('新输入仍须保护')
+    dialog.previous.click()
+    assert dialog.desk is desk and editor.score_reason.text() == '新输入仍须保护'
+    editor.score_reason.clear()
+    dialog.previous.click()
+    settle(app, lambda: not dialog._busy)
+    assert dialog.desk.student_id == submissions[0].student_id
+    assert original(summary)['revision'] == saved['revision']
+    assert original(summary)['changes'][key]['score_reason'] == '旧题的暂存'
+
+
+def test_unrelated_read_error_still_blocks_the_batch_and_clears_previous_page(batch, monkeypatch):
+    dialog, app, (facade, _, _, _, _) = batch
+
+    def failed():
+        raise DesktopFacadeError('student_visual_manager_closed', '请重新打开工作台。')
+
+    monkeypatch.setattr(facade, 'student_curriculum_sections', failed)
+    dialog.next.click()
+    settle(app, lambda: not dialog._busy)
+    assert dialog.desk is None and dialog.placeholder.isVisible()
+    assert '上一名' in dialog.placeholder.text()
 
 
 def test_compact_batch_has_visible_image_status_and_save_actions(batch):

@@ -36,6 +36,7 @@ from .components import (
     VISUAL_IMPORT_SOURCE_SUFFIXES,
     CardFrame,
     FileSelectionPanel,
+    FormComboBox,
     page_scroll,
     section_title,
     set_status,
@@ -43,6 +44,7 @@ from .components import (
 from .student_egress_dialog import AnalysisConfirmationDialog
 from .student_practice_panel import StudentPracticeDetailDialog, StudentPracticePanel
 from .tasks import DesktopTaskBridge
+from .local_time import local_timestamp
 
 _FILE_ROLES = (
     (
@@ -92,7 +94,7 @@ def _field(value: object, name: str, default: Any = None) -> Any:
     return getattr(value, name, default)
 
 
-class _PageChoice(QComboBox):
+class _PageChoice(FormComboBox):
     """Scrolling a long intake form must not change the student or a page binding."""
 
     def __init__(self):
@@ -100,6 +102,13 @@ class _PageChoice(QComboBox):
         # Leave room for the grade or page number beside the drop-down arrow.
         self.setStyleSheet("QComboBox { padding: 8px 4px; } QComboBox::drop-down { width: 18px; }")
 
+
+class _RetentionDays(QSpinBox):
+    def wheelEvent(self, event):
+        event.ignore()
+
+
+class _MaximumScore(QDoubleSpinBox):
     def wheelEvent(self, event):
         event.ignore()
 
@@ -154,6 +163,19 @@ def _profile_is_ready(profile: object | None) -> bool:
     )
 
 
+def review_sections(facade) -> tuple[tuple, str]:
+    """Keep score entry independent of the verified diagnosis directory."""
+    try:
+        sections = tuple(facade.student_curriculum_sections())
+    except DesktopFacadeError as exc:
+        if exc.code == "curriculum_catalog_invalid":
+            return (), "用于诊断的教材章节目录未通过核对。"
+        if exc.code != "curriculum_catalog_unavailable":
+            raise
+        sections = ()
+    return sections, "" if sections else "尚未读取到用于诊断的教材章节目录。"
+
+
 class NewStudentDialog(QDialog):
     """Collect only anonymous metadata and explicit local-retention consent."""
 
@@ -162,46 +184,47 @@ class NewStudentDialog(QDialog):
         self.setWindowTitle("新建匿名学生")
         self.setModal(True)
         self.setMinimumWidth(320)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 18)
-        root.setSpacing(12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setSpacing(8)
+        content = QWidget()
+        root = QVBoxLayout(content)
+        root.setContentsMargins(0, 0, 6, 0)
+        root.setSpacing(8)
+        self.scroll = page_scroll(content)
+        self.scroll.setAccessibleName("匿名学生资料和同意说明")
+        outer.addWidget(self.scroll, 1)
 
         title = QLabel("新建匿名学生")
-        title.setObjectName("DialogTitle")
+        title.setObjectName("CardTitle")
         root.addWidget(title)
         warning = QLabel(
-            "系统会自动生成匿名代号。不要填写或上传姓名、学号、班级名单等直接身份信息。"
+            "系统会自动生成匿名代号。\n请勿填写或上传姓名、学号或班级名单。"
         )
         warning.setWordWrap(True)
         warning.setAccessibleName("匿名学生隐私提醒")
         set_status(warning, "attention")
         root.addWidget(warning)
 
-        self.grade = QComboBox()
+        self.grade = _PageChoice()
         self.grade.setAccessibleName("匿名学生年级")
         for value in ("待核验", "高一", "高二", "高三"):
             self.grade.addItem(value, value)
         root.addWidget(_stacked_field("年级", self.grade))
 
-        self.retention_days = QSpinBox()
+        self.retention_days = _RetentionDays()
         self.retention_days.setRange(1, 3650)
         self.retention_days.setValue(180)
         self.retention_days.setSuffix(" 天")
         self.retention_days.setAccessibleName("学生材料本机保留天数")
-        root.addWidget(
-            _stacked_field(
-                "保留期限记录（本版本不会自动删除文件）", self.retention_days
-            )
-        )
-        retention_help = QLabel(
-            "该天数只记录教师的保留计划；本版本不会到期自动删除，请由教师按学校要求管理本机文件。"
-        )
+        root.addWidget(_stacked_field("本机保留计划", self.retention_days))
+        retention_help = QLabel("到期不会自动删除，请按校规手动清理。")
         retention_help.setWordWrap(True)
         retention_help.setObjectName("MutedLabel")
         root.addWidget(retention_help)
 
         self.consent = QCheckBox(
-            "我已取得处理这份匿名化\n学生材料所需的同意，\n并确认只按教学诊断用途使用。"
+            "我已取得处理匿名学生材料的同意，\n并确认仅用于教学诊断。"
         )
         self.consent.setAccessibleName("确认学生材料处理同意")
         root.addWidget(self.consent)
@@ -222,9 +245,13 @@ class NewStudentDialog(QDialog):
         self.consent.toggled.connect(self.create_button.setEnabled)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        root.addWidget(buttons)
-
-
+        outer.addWidget(buttons)
+        # Qt's default modal size can be smaller than the wrapped form once
+        # the screen's DPI or the parent style changes. Scroll the form alone.
+        available = (parent or self).screen().availableGeometry().size() - QSize(16, 40)
+        if parent is not None:
+            available = available.boundedTo(parent.window().size())
+        self.resize(QSize(440, 396).boundedTo(available))
 
 
 class PagePreviewDialog(QDialog):
@@ -331,7 +358,7 @@ class MatchEditor(CardFrame):
         self.question_number = QLineEdit(str(_field(match, "question_number_hint", "")))
         self.question_number.setPlaceholderText("例如：12(2)")
         self.question_number.setAccessibleName("题号或小问编号")
-        self.maximum_score = QDoubleSpinBox()
+        self.maximum_score = _MaximumScore()
         self.maximum_score.setRange(0.5, 100.0)
         self.maximum_score.setDecimals(1)
         self.maximum_score.setSingleStep(0.5)
@@ -481,6 +508,7 @@ class ReviewItemCard(CardFrame):
     ) -> None:
         super().__init__(parent)
         self.item = item
+        self._diagnosis_available = diagnosis_available
         self._compact = False
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -593,7 +621,7 @@ class ReviewItemCard(CardFrame):
         self.diagnosis_help.setObjectName("MutedLabel")
         root.addWidget(self.diagnosis_help)
 
-        self.decision = QComboBox()
+        self.decision = FormComboBox()
         self.decision.setAccessibleName(f"{title_text}诊断处理")
         for text, value in (
             ('采纳分析建议', "accept"),
@@ -602,7 +630,7 @@ class ReviewItemCard(CardFrame):
             ("暂不决定", "pending"),
         ):
             self.decision.addItem(text, value)
-        self.result = QComboBox()
+        self.result = FormComboBox()
         self.result.setAccessibleName(f"{title_text}作答结果")
         for text, value in (
             ("正确", "correct"),
@@ -618,15 +646,15 @@ class ReviewItemCard(CardFrame):
         self.diagnosis_row.addWidget(_stacked_field("教师确认结果", self.result), 1)
         root.addLayout(self.diagnosis_row)
 
-        self.primary_error = QComboBox()
+        self.primary_error = FormComboBox()
         self.primary_error.setAccessibleName(f"{title_text}主要错误类型")
-        self.secondary_error = QComboBox()
+        self.secondary_error = FormComboBox()
         self.secondary_error.setAccessibleName(f"{title_text}辅助错误类型")
         for value, text in _ERROR_TYPES:
             self.primary_error.addItem(text, value or None)
             secondary_text = "不添加辅助错误类型" if not value else text
             self.secondary_error.addItem(secondary_text, value or None)
-        self.section = QComboBox()
+        self.section = FormComboBox()
         self.section.setAccessibleName(f"{title_text}教材章节")
         self.section.addItem("请选择教材章节", None)
         for section in sections:
@@ -670,7 +698,9 @@ class ReviewItemCard(CardFrame):
             latest_diagnostic_label.setObjectName("MutedLabel")
             root.insertWidget(root.count() - 1, latest_diagnostic_label)
         self.record_diagnosis_button.setEnabled(bool(scoring_decision))
-        if not scoring_decision:
+        if scoring_decision:
+            self.diagnosis_help.setText("本题已评分。请对照原页核对诊断，资料不足时可选“暂不决定”。")
+        else:
             self.diagnosis_help.setText(
                 "请先记录本题教师评分；在此之前不会写入任何错误诊断。"
             )
@@ -689,10 +719,6 @@ class ReviewItemCard(CardFrame):
             ):
                 editor.setEnabled(False)
         self._update_diagnosis_fields()
-        if not diagnosis_available:
-            self.primary_error.setEnabled(False)
-            self.secondary_error.setEnabled(False)
-            self.section.setEnabled(False)
 
     def _show_error(self, label: QLabel, message: str) -> None:
         label.show()
@@ -736,7 +762,8 @@ class ReviewItemCard(CardFrame):
 
     def _update_diagnosis_fields(self) -> None:
         needs_error = bool(
-            self.decision.currentData() in _CONFIRMING_DECISIONS
+            self._diagnosis_available
+            and self.decision.currentData() in _CONFIRMING_DECISIONS
             and self.result.currentData() in _LOSS_RESULTS
         )
         for editor in (self.primary_error, self.secondary_error, self.section):
@@ -747,6 +774,8 @@ class ReviewItemCard(CardFrame):
             self.section.setCurrentIndex(0)
 
     def _emit_diagnosis(self) -> None:
+        if not self._diagnosis_available:
+            return
         scoring_decision = _field(self.item, "latest_scoring_decision_id")
         if not scoring_decision:
             self._show_error(self.diagnosis_error, "请先记录教师评分。")
@@ -1146,17 +1175,7 @@ class StudentPage(QWidget):
         def operation() -> dict[str, object]:
             students = tuple(self.facade.student_profiles())
             profiles = tuple(self.facade.student_analysis_profiles())
-            try:
-                sections = tuple(self.facade.student_curriculum_sections())
-                sections_error = ""
-            except DesktopFacadeError as exc:
-                candidate = getattr(exc, "message_zh", None)
-                sections_error = (
-                    candidate.strip()
-                    if isinstance(candidate, str) and candidate.strip()
-                    else "当前教材目录暂时不可用。"
-                )
-                sections = ()
+            sections, sections_error = review_sections(self.facade)
             return {
                 "students": students,
                 "profiles": profiles,
@@ -1184,7 +1203,7 @@ class StudentPage(QWidget):
                 self.curriculum_status,
                 "attention",
                 sections_error
-                + " 学生材料仍可保存和分析，但教材章节诊断记录已安全关闭。",
+                + " 学生材料仍可保存和分析，教师可照常评分。诊断记录已安全关闭。",
             )
         else:
             self.curriculum_status.hide()
@@ -1595,6 +1614,9 @@ class StudentPage(QWidget):
         self._reset_submission()
         set_status(self.status, "info", "请核对匿名档案，再添加本次材料。")
         self._load_recent()
+        # The old editor may still own focus when it is removed. Anchor the
+        # next Tab and the scroll position to the same, newly enabled field.
+        self.student_combo.setFocus(Qt.FocusReason.OtherFocusReason)
         self._reveal(self.student_combo)
 
     def _reset_submission(self, *, clear_files: bool = True) -> None:
@@ -2189,7 +2211,7 @@ class StudentPage(QWidget):
                 " · ".join(
                     (
                         str(_field(summary, "status_zh", "本机任务")),
-                        str(_field(summary, "updated_at", "")),
+                        local_timestamp(_field(summary, "updated_at", ""), seconds=True),
                         f"题目 {int(counts.get('question_pages', 0))} 页",
                         f"作答 {int(counts.get('student_work_pages', 0))} 页",
                     )
@@ -2351,14 +2373,6 @@ class StudentPage(QWidget):
             set_status(self.status, "attention", "当前评分正在保存，完成后再打开作业批次。")
             return
         dialog = WorkBatchDialog(self.facade, self.tasks, self.window())
-        # A populated batch adds the image viewer and a second row of scoring
-        # controls after opening. Reserve their height even when the host is small.
-        if self.window().height() < 860:
-            dialog.setStyleSheet(
-                "QPushButton, QPushButton#QuietButton, QComboBox, QLineEdit "
-                "{ padding: 3px 8px; min-height: 19px; }"
-            )
-        dialog.resize(self.window().size().boundedTo(QSize(1366, 860)).expandedTo(QSize(800, 744)))
         dialog.exec()
         dialog.deleteLater()
         # Do not replace the parent page's in-progress teacher inputs on return.
@@ -2388,7 +2402,6 @@ class StudentPage(QWidget):
             self._current_review, self._sections,
             student_label=str(_field(self._selected_student(), "label_zh", "匿名学生")),
             initial_edits=initial, parent=self.window())
-        dialog.resize(dialog.size().boundedTo(self.window().size()).expandedTo(QSize(800, 700)))
         dialog.exec()
         dialog.viewer.stop()
         if (_field(self._current_summary, "submission_id") == dialog.submission_id

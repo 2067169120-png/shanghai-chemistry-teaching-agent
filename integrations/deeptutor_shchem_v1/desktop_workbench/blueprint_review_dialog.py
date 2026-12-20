@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from threading import Event
 from typing import Any
 
@@ -25,6 +24,7 @@ from ..desktop_blueprint_review import (
     format_review,
     format_revision,
 )
+from .local_time import local_timestamp
 
 
 class BlueprintReviewDialog(QDialog):
@@ -163,14 +163,7 @@ class BlueprintReviewDialog(QDialog):
         self.history.clear()
         self.history.addItem("新建审校 / 选择历史记录（查看不调用模型）")
         for record in self._history:
-            try:
-                stamp = (
-                    datetime.fromisoformat(record["created_at"])
-                    .astimezone()
-                    .strftime("%m-%d %H:%M")
-                )
-            except (ValueError, KeyError, TypeError):
-                stamp = "时间未知"
+            stamp = local_timestamp(record.get("created_at"), short=True) or "时间未知"
             complete = record.get("status") == "completed"
             report = (
                 record["result"]["report"]

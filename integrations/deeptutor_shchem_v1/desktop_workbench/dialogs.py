@@ -42,6 +42,7 @@ from .components import (
     set_status,
 )
 from .tasks import DesktopTaskBridge
+from .local_time import local_timestamp
 
 
 class ImportDialog(QDialog):
@@ -394,7 +395,7 @@ class ImportDialog(QDialog):
             state = "有失败文件" if receipt.native_failed_count else {
                 "failed": "图片待重试", "pending": "图片待处理", "candidate_ready_for_review": "候选待核对",
             }.get(receipt.status, "待核对")
-            self.resume_combo.addItem(f"{receipt.created_at[:16].replace('T', ' ')} · {state} · {names}", receipt.batch_id)
+            self.resume_combo.addItem(f"{local_timestamp(receipt.created_at)} · {state} · {names}", receipt.batch_id)
         current = self.resume_combo.findData(selected)
         self.resume_combo.setCurrentIndex(current if current >= 0 else len(receipts) - 1)
         self.resume_combo.blockSignals(False)

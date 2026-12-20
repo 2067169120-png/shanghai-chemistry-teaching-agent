@@ -10,9 +10,6 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("QT_SCALE_FACTOR", "2")
 
 from PySide6.QtCore import QObject, Signal
 
@@ -124,6 +121,11 @@ class ResultFixture:
 
 
 def main():
+    # QueuedTasks is also imported by UI tests. Screenshot defaults belong
+    # only to this command, before it creates QApplication.
+    sys.path.insert(0, str(ROOT))
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ.setdefault("QT_SCALE_FACTOR", "2")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--empty-source-only", action="store_true", help="只复核限定原来源的空态，不重拍已验收导入流程。")

@@ -5,8 +5,11 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (QBoxLayout,QComboBox,QDialog,QHBoxLayout,QLabel,QLineEdit,
     QListWidget,QListWidgetItem,QMessageBox,QPushButton,QSizePolicy,QVBoxLayout,QWidget)
 from ..desktop_work_batches import CONDITIONS, WorkBatchStore
-from .components import page_scroll, set_status
-from .student_review_desk import StudentReviewDesk, _COMPACT_STYLE, _PageSelectors, _ReviewScroll
+from ..desktop_review_evidence import value
+from .components import FormComboBox, page_scroll, set_status
+from .local_time import local_timestamp
+from .student_page import review_sections
+from .student_review_desk import StudentReviewDesk, _COMPACT_STYLE, _DIAG_FIELDS, _PageSelectors, _ReviewScroll
 
 
 def _fit_dialog(dialog):
@@ -41,7 +44,7 @@ class BatchMemberDialog(QDialog):
         selected={(r['student_id'],r['submission_id']) for r in (existing or {}).get('members',[])}
         for row in rows:
             label=(f"{row['label']} · {row['grade']} · {row['match_count']}项作答\n"
-                   f"{row['created_at'][:16].replace('T',' ')} · {row['status']}")
+                   f"{local_timestamp(row['created_at'])} · {row['status']}")
             item=QListWidgetItem(label);item.setData(Qt.ItemDataRole.UserRole,row)
             item.setFlags(item.flags()|Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked if (row['student_id'],row['submission_id']) in selected else Qt.CheckState.Unchecked)
@@ -78,7 +81,16 @@ class BatchStudentReviewDesk(StudentReviewDesk):
         self._condition_record=conditions
         self._condition_inputs=deepcopy(pending.get('observations',{})) if not self._pending_blocked else {}
         self._last_pending=None;self._pending_ready=False
-        initial=pending.get('changes',{}) if not self._pending_blocked else {}
+        initial=deepcopy(pending.get('changes',{})) if not self._pending_blocked else {}
+        # A disabled section picker cannot represent a previously chosen key.
+        # Keep those diagnosis fields intact through scoring, switching and restarts.
+        self._held_diagnoses = {}
+        section_keys = {value(section, 'section_key') for section in sections}
+        for key, fields in initial.items():
+            if not sections or (fields.get('section') and fields['section'] not in section_keys):
+                held = {name: fields.pop(name) for name in _DIAG_FIELDS if name in fields}
+                if held:
+                    self._held_diagnoses[key] = held
         super().__init__(store.facade,tasks,summary,review,sections,student_label=student_label,initial_edits=initial,parent=parent)
         self.setParent(parent,Qt.WindowType.Widget);self.setModal(False);self.setMinimumSize(0,0)
         self.layout().setContentsMargins(0,0,0,0);self.layout().setSpacing(4)
@@ -104,7 +116,7 @@ class BatchStudentReviewDesk(StudentReviewDesk):
         # The outer footer stays visible even on a short screen.
         self.status.hide()
         self.status=parent.status
-        self.condition=QComboBox();self.condition.setAccessibleName('本题作答情况')
+        self.condition=FormComboBox();self.condition.setAccessibleName('本题作答情况')
         for key,label in CONDITIONS.items():self.condition.addItem(label,key)
         self.condition_note=QLineEdit();self.condition_note.setPlaceholderText('简要依据，例如：缺少第2页');self.condition_note.setMaxLength(1000)
         self.condition_save=QPushButton('记录状态');self.condition_save.setObjectName('QuietButton')
@@ -128,13 +140,18 @@ class BatchStudentReviewDesk(StudentReviewDesk):
         self._pending_ready=True
         self._show_condition()
         if self._pending_blocked:
-            self.draft_notice.setText('原题对应已变化，旧暂存未套用。请先核对并明确清除旧暂存。')
+            self.draft_notice.setText('题目对应已变化，旧暂存未载入。可直接返回，保留原暂存。')
+        elif self._held_diagnoses:
+            self.draft_notice.setText('暂存的诊断已保留。核对原章节目录后重新打开批次即可继续。')
         elif initial or self._condition_inputs:
             self.draft_notice.setText('已恢复本份暂存输入；请核对后再记录评分。'+
                 ('已有正式记录变化，请特别核对。' if pending.get('review_revision')!=review.revision else ''))
         self._last_pending=self.pending_payload()
         for button in self.findChildren(QPushButton):button.setAutoDefault(False)
         self.arrange(parent.paged)
+
+    def _sections_for(self, key):
+        return () if key in self._held_diagnoses else self.sections
 
     def arrange(self,paged):
         # Keep the focused editor, original page and in-flight task alive.
@@ -186,11 +203,11 @@ class BatchStudentReviewDesk(StudentReviewDesk):
             self._condition_inputs[self._current]={'condition':self.condition.currentData(),'note':self.condition_note.text()}
 
     def pending_payload(self):
-        changes={}
+        changes=deepcopy(self._held_diagnoses)
         for key,fields in self.edit_values().items():
             baseline=self._baselines.get(key,{})
             delta={k:v for k,v in fields.items() if v!=baseline.get(k)}
-            if delta:changes[key]=delta
+            if delta:changes.setdefault(key, {}).update(delta)
         observations={}
         for key,row in self._condition_inputs.items():
             old=self._condition_record.get('items',{}).get(key,{})
@@ -201,9 +218,11 @@ class BatchStudentReviewDesk(StudentReviewDesk):
     def persist_pending(self,*_,force=False):
         if self._busy:return False
         payload=self.pending_payload()
+        # Reading another source's stale draft must not force its deletion
+        # just to close this window. A new edit still cannot overwrite it.
+        if not force and payload==self._last_pending:return True
         if self._pending_blocked:
             self.draft_notice.setText('旧暂存对应的原题已变化，请先核对后清除旧暂存。');return False
-        if not force and payload==self._last_pending:return True
         try:
             saved=self.store.save_pending(self.summary,self.review,**payload,expected_revision=self.pending_revision)
         except Exception as e:
@@ -238,6 +257,7 @@ class BatchStudentReviewDesk(StudentReviewDesk):
         except Exception as e:
             self.draft_notice.setText(getattr(e,'message_zh','清除未完成，输入保留。'));return
         self.pending_revision=saved['revision'];self._pending_blocked=False;self._condition_inputs={}
+        self._held_diagnoses.clear()
         self._states={};self._baselines={};self._last_pending={'changes':{},'observations':{}}
         self._replace_review(self.review,{})
         self.draft_notice.setText('未记录输入已清除；正式评分、诊断与原页未修改。')
@@ -255,7 +275,7 @@ class WorkBatchDialog(QDialog):
         self.paged=False
         self._dense=False
         root=QVBoxLayout(self);root.setContentsMargins(12,8,12,8);root.setSpacing(6)
-        top=QHBoxLayout();self.batch=QComboBox();self.batch.setMinimumWidth(0)
+        top=QHBoxLayout();self.batch=FormComboBox();self.batch.setMinimumWidth(0)
         self.batch.setAccessibleName('选择作业批次')
         self.batch.setPlaceholderText('选择作业批次')
         self.batch.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -265,7 +285,7 @@ class WorkBatchDialog(QDialog):
         self.batch_label=QLabel('作业批次')
         top.addWidget(self.batch_label);top.addWidget(self.batch,1);top.addWidget(self.new);top.addWidget(self.edit);top.addWidget(self.overview);root.addLayout(top)
         nav=QHBoxLayout();self.previous=QPushButton('上一名');self.next=QPushButton('下一名')
-        self.student=QComboBox();self.student.setMinimumWidth(0);self.student.setAccessibleName('本批次学生作答')
+        self.student=FormComboBox();self.student.setMinimumWidth(0);self.student.setAccessibleName('本批次学生作答')
         self.student.setPlaceholderText('选择学生作答')
         self.student.setStyleSheet('padding-left: 4px; padding-right: 24px;')
         self.student.currentTextChanged.connect(self.student.setToolTip)
@@ -415,13 +435,13 @@ class WorkBatchDialog(QDialog):
         def load():
             binding={k:target[k] for k in ('student_id','submission_id')}
             summary=self.facade.student_submission(**binding)
-            if not summary.candidate_available:return (summary,None,None,None,None)
+            if not summary.candidate_available:return (summary,None,None,None,None,'')
             review=self.facade.student_analysis_review(**binding)
-            return (summary,review,self.facade.student_curriculum_sections(),
-                    self.store.load_pending(summary),self.store.conditions(summary))
+            sections, warning = review_sections(self.facade)
+            return (summary,review,sections,self.store.load_pending(summary),self.store.conditions(summary),warning)
         def loaded(result):
             if self._closed or epoch!=self._generation:return
-            self._busy=False;self._controls();summary,review,sections,pending,conditions=result
+            self._busy=False;self._controls();summary,review,sections,pending,conditions,warning=result
             if review is None or not review.items:
                 self.placeholder.setText('该生作答尚无可复核的分析结果。返回学生分析完成上传、匹配和分析后，再打开本批次。');return
             self.desk=BatchStudentReviewDesk(self.store,self.tasks,summary,review,sections,pending,conditions,
@@ -429,7 +449,13 @@ class WorkBatchDialog(QDialog):
             self.placeholder.hide();self.content.addWidget(self.desk,1);self.desk.show()
             QWidget.setTabOrder(self.desk.discard,self.back)
             restored=pending.get('changes') or pending.get('observations')
-            self.status.setText(self.desk.draft_notice.text() if restored else '切换或返回时暂存，点击记录才正式保存。')
+            notice = self.desk.draft_notice.text() if restored else '切换或返回时暂存，点击记录才正式保存。'
+            if self.desk._pending_blocked or self.desk._held_diagnoses:
+                set_status(self.status, 'attention', notice)
+            elif warning:
+                set_status(self.status, 'attention', warning + '仍可记录教师评分。')
+            else:
+                self.status.setText(notice)
         self.tasks.submit('打开本批次学生作答',load,on_success=loaded,on_failure=self._failed)
 
     def manage_batch(self,editing):

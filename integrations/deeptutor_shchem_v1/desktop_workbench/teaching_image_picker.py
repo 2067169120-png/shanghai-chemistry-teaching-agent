@@ -2,18 +2,18 @@
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
-from datetime import datetime
 import json
 
 from PySide6.QtCore import QByteArray, QBuffer, QEvent, QIODevice, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QImageReader, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-    QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
+    QFormLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
     QPlainTextEdit, QPushButton, QSplitter, QStyledItemDelegate, QVBoxLayout, QWidget)
 from ..desktop_composition_images import image_options, read_local_image, image_roles, teacher_image
 from ..desktop_preparation_images import image_info, verify_image_bytes
 from .preparation_images_widget import _LocalImagePreview, PreparationImageMetadataDialog
 from .components import page_scroll
+from .local_time import local_timestamp
 from .tasks import DesktopTaskBridge
 from .preview_navigation import PixmapCache
 from ..reader_cancellation import check_read_cancelled
@@ -45,12 +45,6 @@ def _read_thumbnail(facade, row):
     image = reader.read(); check_read_cancelled()
     if image.isNull(): raise ValueError('图片无法解码。')
     return image.scaled(THUMBNAIL_SIZE, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-
-
-def _saved_time(row):
-    value = row.get('created_at', '')
-    try: return datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone().strftime('%Y-%m-%d %H:%M:%S')
-    except (ValueError, AttributeError): return str(value)
 
 
 class TeachingImagePicker(QDialog):
@@ -276,7 +270,7 @@ class TeachingImagePicker(QDialog):
             def show_row(self, item, *_):
                 if item is None: self.detail.clear(); return
                 row = item.data(Qt.ItemDataRole.UserRole)
-                self.detail.setPlainText(row['title']+'\n\n保存时间：'+_saved_time(row)
+                self.detail.setPlainText(row['title']+'\n\n保存时间：'+local_timestamp(row.get('created_at'), seconds=True)
                     +f"\n\n图片：{row.get('image_count', 0)}张\n\n选择后预览原图，填写本课的问题与讲解用途。")
         if self.tasks is None: self.tasks = DesktopTaskBridge(self)
         self._saved_epoch += 1; epoch = self._saved_epoch
@@ -311,7 +305,7 @@ class TeachingImagePicker(QDialog):
             if not courses:
                 self.saved_button.setEnabled(True); self.status.setText('暂无已保存的备课。'); return
             dialog = SavedCoursePicker(courses, '从最近备课选图片',
-                lambda r:r['title']+' · '+_saved_time(r)+f" · {r.get('image_count', 0)}图", self,
+                lambda r:r['title']+' · '+local_timestamp(r.get('created_at'), seconds=True)+f" · {r.get('image_count', 0)}图", self,
                 intro='选择一份已有备课，再预览其中的图片，安排本课的问题与讲解用途。')
             dialog.list.setWordWrap(True)
             dialog.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
