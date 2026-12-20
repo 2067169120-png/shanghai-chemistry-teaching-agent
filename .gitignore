@@ -329,3 +329,9 @@
 !/docs/qa/screenshots/2026-10-13-workbench-design/
 !/docs/qa/screenshots/2026-10-13-workbench-design/actual-workbench-800x760.png
 !/docs/qa/screenshots/2026-10-13-workbench-design/section-420x570-tab-1-action-visible.png
+
+# Reviewed synthetic workbench/print illustrations, no user reference files.
+!/docs/qa/2026-12-20-workbench.md
+!/docs/qa/screenshots/2026-12-20-workbench/
+/docs/qa/screenshots/2026-12-20-workbench/*
+!/docs/qa/screenshots/2026-12-20-workbench/*.png

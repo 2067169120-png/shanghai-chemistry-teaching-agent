@@ -4,7 +4,9 @@
 
 **Windows v0.1.103：** [普通应用包](https://github.com/2067169120-png/shanghai-chemistry-teaching-agent/releases/download/v0.1.103/ShanghaiChem-0.1.103-Windows-x64.zip) · [含本地知识库包](https://github.com/2067169120-png/shanghai-chemistry-teaching-agent/releases/download/v0.1.103/ShanghaiChem-0.1.103-Knowledge-Windows-x64.zip) · [发行说明与校验文件](https://github.com/2067169120-png/shanghai-chemistry-teaching-agent/releases/tag/v0.1.103)
 
-普通包从自己的资料开始；知识版包含五册教材、已登记原讲义与知识索引。安装与首次资料范围见下文，软件、带源恢复、知识读取及仍需核对的范围见[当前验收](docs/qa/2026-10-13-workbench-design.md)。
+普通包从自己的资料开始。知识版包含五册教材、已登记原讲义与知识索引。[查看 v0.1.103 发行时的验收范围](docs/qa/2026-10-13-workbench-design.md)。
+
+**正在用新版工作台？** 当前维护源码在 `master`。首页找题、五册速查、窄窗批改和跨页面倒计时已接入维护版。上方下载仍是 10 月发布的版本。两者都可能显示 0.1.103，本地测试包请核对 `使用前请读.txt` 中的源码提交号。[新版操作图解](docs/teacher/getting-started.md#workbench) · [本轮验收](docs/qa/2026-12-20-workbench.md)
 
 [第一次使用](docs/teacher/getting-started.md) · [按现象排查问题](docs/teacher/save-and-support.md#problems)
 
@@ -20,7 +22,9 @@
 | 给几名学生安排复练 | [考试分析 → 复练与复测](#closure) | 练习任务、练习卷及实际复测记录 |
 | 下次接着做，或换电脑 | [我的备课 → 保存与备份](#works) | 草稿、独立成品与所选范围的备份 |
 
-有题目就从选题开始，有成绩表就从考试分析开始。**Ctrl+K** 搜索功能，**F1** 打开帮助。
+维护版可在首页输入题面关键词直接找题。要找功能或模板，按 **Ctrl+K**，用方向键选择并回车。按 **F1** 可查找操作步骤。[九个工作区与快捷键](docs/teacher/save-and-support.md#shortcuts)
+
+![维护版首页，合成资料展示跨来源找题、最近备课与选题篮](docs/qa/screenshots/2026-12-20-workbench/home-current.png)
 
 <a id="install"></a><a id="import"></a><a id="settings"></a>
 ## 第一次打开
@@ -37,6 +41,8 @@ Word 导入预览会区分重复文件和同名新版本。重复文件可继续
 **准备：** 课题、授课对象、课时、可检查的学习目标，以及教材节选或完整例题。
 
 <a id="textbooks"></a>
+在维护版按 **Ctrl+6** 打开 **教材**。没有原书时也能在 **五册速查** 中查目录和节选。核对页码后，选择同版本 PDF 阅读原页。[印刷页和 PDF 页怎么选](docs/teacher/lesson-and-paper.md#quick-reference)
+
 从 **教材** 或备课页 **从教材选材** 进入，选册、章节，阅读原页。维护源码支持在本节直接选原图、讲义知识网与完整题，知识按需勾选；在选材清单中调整顺序，核对本课问题和用途，再整批加入当前备课。没有知识卡的章节也可先读原页、选图和选题。[本节连续选材](docs/teacher/lesson-and-paper.md#forward-section-materials)
 
 图表可跨章节勾选；点 **核对勾选图表**，逐张框选并填写图题与用途。阅读时可 **收起目录／放大阅读**，再 **返回选材**；关闭后可继续上次同版本章节与页码。新教材用 **导入教材PDF…** 保存原件，在 **章节整理** 保存目录，再手工记笔记或批量整理候选知识。[教材阅读与知识整理](docs/teacher/lesson-and-paper.md#textbook-reading)
@@ -50,7 +56,7 @@ Word 导入预览会区分重复文件和同名新版本。重复文件可继续
 宽窗直接查看内容预览；窄窗打开 **内容预览**，切换 **学生学习单／教师教案** 核对文字与图片范围。保存草稿，在 **输出与检查** 生成新版本；勾选课堂讲义可同时导出教案 Word、课堂 PPT 与讲义 Word。实际 PPTX 可逐页核对、修订讲解稿和使用本机朗读。[备课与检查成品](docs/teacher/lesson-and-paper.md#lesson)
 
 <a id="classroom"></a>
-上课时在 **课堂工具** 使用倒计时、点名、随机分组或随堂反馈；反馈可追加回备课并保存。动态平衡演示采用简化模型。[课堂操作](docs/teacher/lesson-and-paper.md#classroom)
+在 **课堂工具** 中可使用倒计时、点名、随机分组或随堂反馈。维护版按 **Ctrl+8** 进入，倒计时开始后切到其他页面仍可看底部剩余时间，点击即可返回。反馈可追加回备课并保存。动态平衡演示采用简化模型。[课堂操作](docs/teacher/lesson-and-paper.md#classroom)
 
 **完成标志：** 草稿能重开，Word 与 PPT 可打开；学生学习单隐藏教师答案，课堂反馈按设定顺序出现。每节课的目标、活动与评价由教师填写和核对。
 
@@ -59,7 +65,11 @@ Word 导入预览会区分重复文件和同名新版本。重复文件可继续
 
 **准备：** 已导入并核对的完整题目、练习目标、预计用时和分值安排。
 
-在 **题库** 按来源、章节或知识点找题，阅读完整题面与答案后加入选题篮。在 **组卷** 点 **从题篮新建**，调整题序、配分、答题区和卷面设置，再 **保存当前卷**。已保存卷与公共题篮分别保存，下次选择 **继续所选卷**。
+在 **题库** 按来源、章节或知识点找题，阅读完整题面与答案后加入选题篮。图片题命中一道小题时，入篮会保留完整主题。维护版中，已保存的扫描件尚未识别，可直接[查看待处理批次](docs/teacher/getting-started.md#pending-images)。
+
+在 **组卷** 点 **从题篮新建**，调整题序、配分、答题区和卷面设置，再 **保存当前卷**。已保存卷与公共题篮分别保存，下次选择 **继续所选卷**。
+
+维护版默认排成 A4 学生卷和独立的 **答案与解析**。短选项并排，解析在浅橙色框内，分值与来源列在答案册末尾。讲评时想边看原题边看答案，可勾选 **教师版附原题（逐题讲评）** 后重新预览。[查看卷面和答案册示例](docs/teacher/lesson-and-paper.md#exam-layout)
 
 本轮维护源码支持题篮 **Ctrl+Z／Ctrl+Y** 和当前卷 **Ctrl+Alt+Z／Ctrl+Alt+Y**，最近 30 步已保存编辑可跨重开撤销与重做。**查看当前卷细目表** 按卷内顺序显示登记的主题、小题、作答单元和分值，缺失层级或分值另列。两版预览可跳页、放大、定位待核页面，逐页确认后导出。[组卷、撤销与细目](docs/teacher/lesson-and-paper.md#paper)
 
@@ -74,7 +84,7 @@ Word 导入预览会区分重复文件和同名新版本。重复文件可继续
 
 **准备：** 学生原作答、对应原题、参考答案与真实满分。
 
-在 **学生分析** 打开已有分析，进入 **打开作答与评分（同屏批改）**。先看原页，填写分数和理由，再 **记录本题评分**。同一作业多名学生使用 **作业批次**，逐人核对，未完成输入可暂存。[作答复核与正式评分](docs/teacher/assessment.md#grading)
+在 **学生分析** 打开已有分析，进入 **打开作答与评分（同屏批改）**。先看原页，填写分数和理由，再 **记录本题评分**。同一作业多名学生使用 **作业批次**。维护版窗口较窄时，可切换 **题面与作答**、**评分与诊断**，批次另有 **状态与暂存**。[作答复核与正式评分](docs/teacher/assessment.md#grading) · [窄窗操作图解](docs/teacher/assessment.md#compact-grading)
 
 **完成标志：** 教师正式评分已记录，暂存输入可继续编辑；缺页、未作答等实际情况单独记明。AI 建议需经教师核对后才作为正式评分。
 
@@ -123,6 +133,6 @@ Word 导入预览会区分重复文件和同名新版本。重复文件可继续
 
 v0.1.103使用10月13日发行时冻结的源码，包含本节选材、素材画布、独立题集等改进；历史 v0.1.101 保留原功能范围。知识版可使用教材书架与已登记讲义，旧全试卷的册章映射尚未迁入时用关键词查题；Word 的实际分页由本机 Office 完成。Excel 对比重导、全业务迁移、复杂 Word 对象兼容与跨设备表现按实际验收范围记录。
 
-后续维护分支新增持久题目索引、[五来源统一检索](docs/teacher/lesson-and-paper.md#unified-question-search)、跨重启撤销重做、[完整段替题与版本恢复](docs/teacher/lesson-and-paper.md#question-replacement)、成绩列映射方案、外部整班名册导入与身份解绑撤销，以及[动态平衡授课模型](docs/teacher/lesson-and-paper.md#equilibrium-model)。设置新增 [用量与费用](docs/teacher/getting-started.md#usage) 和 [缓存维护](docs/teacher/save-and-support.md#cache-maintenance)。这些改动尚未进入上方 v0.1.103 下载包；操作与专项验收见 [本轮记录](docs/qa/2026-10-13-full-closure-continuation.md)。
+维护源码还支持持久题目索引、[五来源统一检索](docs/teacher/lesson-and-paper.md#unified-question-search)、跨重启撤销重做、[完整段替题与版本恢复](docs/teacher/lesson-and-paper.md#question-replacement)、成绩列映射方案、整班名册导入与身份解绑撤销，以及[动态平衡授课模型](docs/teacher/lesson-and-paper.md#equilibrium-model)。设置中可以查看 [用量与费用](docs/teacher/getting-started.md#usage) 和 [缓存维护](docs/teacher/save-and-support.md#cache-maintenance)。[10 月专项验证](docs/qa/2026-10-13-full-closure-continuation.md)保留当时的范围。
 
 [维护者入口](docs/maintainer/README.md) · [当前功能与限制](docs/WORKFLOW_STATUS.md) · [原 59 项与 X01—X10](docs/roadmaps/audit-followup.md)

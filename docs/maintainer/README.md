@@ -1,5 +1,13 @@
 # 维护者入口：版本、运行与验收
 
+## 2026-12-20 当前维护版
+
+当前默认分支为 `master`。查看[工作台和试卷版式的验证范围](../qa/2026-12-20-workbench.md)。本地构建与验收应指向新的输出目录，包名中的提交号和 `_internal/workbench-source.json` 绑定。启动器使用 `runtime/deeptutor_shchem/desktop_teacher_workbench.pyw`，打包与独立验收分别用同目录的 `desktop_build.ps1`、`verify_packaged_trial.py`。验证脚本从复制后的程序目录运行，不依赖开发者的 Python 导入路径。
+
+试卷默认样式见 `paper_format_presets.py`。排版公用代码在 `paper_typesetting.py`，独立答案册在 `desktop_answer_booklet.py`。组卷界面的 `answer_sheet` 参与草稿和预览校验。桌面端默认独立答案册，旧调用方直接请求合排时仍可保留原用法。
+
+在测试进程中将 `SHCHEM_TEST_REFERENCE_ROOT` 指向含 `sh-chem-db` 的可信本机资料目录，可额外验证真实命题结构读取器和编译请求契约。此设置只供测试使用，不改变桌面端资料位置。仓库保留独立合成测试。仅在本机未安装且未指定资料目录时才跳过两个真实资料测试。
+
 ## 2026-10-12 ROOT4：本节直接选材与带源课程复用
 
 本节显式section／knowledge两范围，无card可读完整原页并选图／讲义／题，不隐式添加知识。注册／补充节原页以SECTIONPAGE、个人书原页以BOOKPAGE封存；旧crop位置确认后回本节链已修。UI首行显示节名和原页范围，空知识pane隐藏、不自动选首条；43页标签证据来自合成夹具，真实原页由Native回读另证。
